@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { friendly, supabase } from './supabase.js';
+import { friendly, linkRecovery, supabase } from './supabase.js';
 import { todayManila } from './dates.js';
 
 const TABLES = {
@@ -28,7 +28,7 @@ async function fetchTable(table, order) {
 
 export function AppProvider({ children }) {
   const [session, setSession] = useState(undefined);
-  const [recovery, setRecovery] = useState(false);
+  const [recovery, setRecovery] = useState(linkRecovery);
   const [state, setState] = useState({ status: 'loading' });
   const [online, setOnline] = useState(navigator.onLine);
   const [today, setToday] = useState(todayManila());
@@ -73,7 +73,10 @@ export function AppProvider({ children }) {
       const people = members.map((m) => ({ ...m, name: profiles.find((p) => p.id === m.user_id)?.display_name ?? 'Partner' }));
       setState({ status: 'ready', userId, household: households[0] ?? null, members: people, profile: profiles.find((p) => p.id === userId), prefs: prefs[0], data });
     } catch (error) {
-      if (ticket === request.current) setState((s) => (s.data ? s : { status: 'error', message: friendly(error) }));
+      if (ticket !== request.current) return;
+      setState((s) => (s.data ? s : { status: 'error', message: friendly(error) }));
+      // Never leave old numbers on the screen without saying so.
+      if (navigator.onLine) setTimeout(() => setToast((x) => (x?.ok ? { ...x, ok: false, text: `${x.text}, but the page could not update. Refresh to see it.` } : x ?? { text: 'The page could not update. Refresh to see the latest records.', key: Date.now() })), 50);
     }
   }, [userId]);
 
@@ -123,7 +126,7 @@ export function AppProvider({ children }) {
       // Saves something, reloads the data, then shows a message. Throws a readable error for forms.
       act: async (job, message) => {
         let result;
-        try { result = await query(job); } catch (error) { throw new Error(friendly(error)); }
+        try { result = await query(job); } catch (error) { refresh(); throw new Error(friendly(error)); }
         await refresh();
         if (message) setToast({ text: message, ok: true, key: Date.now() });
         return result;

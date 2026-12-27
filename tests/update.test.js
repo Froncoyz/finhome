@@ -22,6 +22,10 @@ describe('update-1.sql', () => {
     await t.db.exec(sql);
     await expect(t.db.exec(sql)).rejects.toThrow('already installed');
     await t.db.exec('rollback');
+    const sql2 = readFileSync('supabase/update-2.sql', 'utf8');
+    await t.db.exec(sql2);
+    await expect(t.db.exec(sql2)).rejects.toThrow('already installed');
+    await t.db.exec('rollback');
     const after = await loadAs(t.as, A);
     expect(after.expenses).toEqual(before.expenses ?? before);
     expect(after.categories).toHaveLength(10);
@@ -63,10 +67,11 @@ describe('update-1.sql', () => {
     expect(totalFunds(d, 'emergency')).toBe(0);
     expect(budgetStatus(d, budget, '2026-12')).toMatchObject({ setAside: P(1000), toSetAside: P(2000), spent: 0 });
     expect(budgetStatus(d, budget, '2027-01')).toMatchObject({ setAside: 0 });
-    // Removing a budget or loan logs one entry, not one for every child row
+    // Removing a budget also logs the records that went with it
     const n = (await log()).length;
     await t.as(A, 'delete from public.budgets where id = $1', [budget.id]);
-    expect(await log()).toHaveLength(n + 1);
+    expect(await log()).toHaveLength(n + 2); // the budget, and the money set aside for it
+    expect((await log()).some((x) => x.action === 'deleted' && x.label === 'Groceries (December 2026)')).toBe(true);
 
     // Someone who made an empty household by mistake can still join, with the log in place
     await t.rpc(C, 'create_household', 'Mistake');
@@ -80,5 +85,27 @@ describe('update-1.sql', () => {
     const invite = (await t.as(A, 'select * from public.create_invite()')).rows[0];
     await t.rpc(B, 'join_household', invite.code);
     expect((await t.as(A, `select label from public.audit_logs where entity = 'household_members' order by created_at`)).rows.map((r) => r.label)).toEqual(['Ana', 'Ben']);
+  }, 60000);
+
+  it('keeps the log locked, even for the database owner, and refuses double entries', async () => {
+    const t = await openDb();
+    await t.signUp(A, 'Ana');
+    const hh = await t.rpc(A, 'create_household', 'Home');
+    for (const sql of [`update public.audit_logs set label = 'x'`, 'delete from public.audit_logs', 'truncate public.audit_logs']) {
+      await expect(t.db.query(sql)).rejects.toThrow('cannot be changed or deleted');
+      await expect(t.as(null, sql, [], 'service_role')).rejects.toThrow(/permission denied|cannot be changed/);
+    }
+    const add = (amount = 500) => t.as(A, `insert into public.incomes (household_id, owner_id, amount, date, source) values ($1,$2,$3,$4,'Salary')`, [hh, A, amount, D]);
+    const twice = await Promise.allSettled([add(), add()]);
+    expect(twice.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    await add(600); // a different amount is fine
+    const food = (await t.as(A, `select id from public.categories where name = 'Others'`)).rows[0].id;
+    const spend = () => t.rpc(A, 'save_expense', { amount: 100, date: D, type: 'personal', category_id: food });
+    await spend();
+    await expect(spend()).rejects.toThrow('already saved');
+    expect((await t.as(A, 'select * from public.expense_splits')).rows).toHaveLength(1);
+    await t.db.query(`update public.expenses set created_at = now() - interval '1 minute'`).catch(() => {});
+    await t.db.query('delete from public.households'); // the only way a log goes away
+    expect((await t.db.query('select * from public.audit_logs')).rows).toHaveLength(0);
   }, 60000);
 });

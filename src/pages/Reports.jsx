@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { CircleCheck, Download, Pencil, Plus } from 'lucide-react';
 import { useApp } from '../lib/store.jsx';
 import { centsToText, formatPeso } from '../lib/money.js';
-import { formatDate, monthOf } from '../lib/dates.js';
+import { formatDate, formatMonth, monthOf } from '../lib/dates.js';
 import { budgetStatus, categorySpending, monthTotals, netOwed, settleBreakdown } from '../lib/finance.js';
 import { allRecords, downloadCsv } from '../lib/records.js';
 import { Button, Card, Empty, Field, Heading, Money, MonthPicker, Notice, Page, Person, Progress, Row, Tile } from '../components/ui.jsx';
@@ -36,6 +36,9 @@ export function Budgets() {
   const [month, setMonth] = useState(monthOf(today));
   const rows = data.budgets.map((b) => ({ b, name: data.categories.find((c) => c.id === b.category_id)?.name, ...budgetStatus(data, b, month) })).sort((x, y) => y.percent - x.percent);
   const total = (pick) => rows.reduce((t, r) => t + pick(r), 0);
+  // Money set aside for other months, so a record never seems to be missing
+  const elsewhere = (b) => { const sums = {}; for (const f of data.budget_funds) if (f.budget_id === b.id && f.month > month) sums[f.month] = (sums[f.month] ?? 0) + f.amount; return Object.entries(sums).sort(); };
+  const statusOf = (r) => (r.level === 'over' ? [r.spent > r.b.amount ? 'Over budget' : 'Fully spent', 'bg-bad-soft text-bad'] : r.level === 'warning' ? ['Almost used up', 'bg-warn-soft text-warn'] : r.toSetAside === 0 ? ['Fully set aside', 'bg-two-soft text-two'] : r.setAside > 0 ? ['Partly set aside', 'bg-one-soft text-one'] : ['Not set aside yet', 'bg-sunken text-muted']);
   return (
     <Page title="Budgets" action={<Button onClick={() => open('budget', { month })}><Plus size={20} aria-hidden />Add budget</Button>}>
       <div className="w-fit"><MonthPicker month={month} onChange={setMonth} /></div>
@@ -46,14 +49,15 @@ export function Budgets() {
           <Tile label="Still to set aside"><Money cents={total((r) => r.toSetAside)} /></Tile>
           <Tile label="Spent"><Money cents={total((r) => r.spent)} /></Tile>
         </dl>
-        <ul className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">{rows.map(({ b, name, spent, percent, level, setAside, toSetAside, setAsidePercent }) => (
+        <ul className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">{rows.map((r) => { const { b, name, spent, percent, level, setAside, toSetAside, setAsidePercent } = r; const [status, tone] = statusOf(r); return (
           <li key={b.id} className="card flex flex-col gap-4 p-5">
-            <div className="flex items-start justify-between gap-3"><div className="min-w-0"><h2 className="truncate text-lg font-semibold">{name}</h2><p className="text-sm text-muted">{formatPeso(b.amount)} a month</p></div>
+            <div className="flex items-start justify-between gap-3"><div className="min-w-0"><h2 className="truncate text-lg font-semibold">{name}</h2><p className="text-sm text-muted">{formatPeso(b.amount)} a month</p><p className={`mt-2 w-fit rounded-md px-2 py-0.5 text-sm font-medium ${tone}`}>{status}</p></div>
               <button type="button" aria-label={`Edit ${name} budget`} onClick={() => open('budget', { budget: b })} className="-mt-2 -mr-2 grid size-11 shrink-0 place-items-center rounded-xl text-muted hover:bg-sunken"><Pencil size={18} /></button></div>
-            <div className="grid gap-1.5"><p className="flex justify-between gap-3 text-sm"><span>Set aside</span>{toSetAside === 0 ? <span className="flex items-center gap-1 font-semibold text-good"><CircleCheck size={16} aria-hidden />Done</span> : <span className="num">{setAsidePercent}%</span>}</p><Progress label={`${name} set aside`} percent={setAsidePercent} tone="bg-accent" /><p className="text-sm text-muted">{formatPeso(setAside)}{toSetAside > 0 && `, ${formatPeso(toSetAside)} to go`}</p></div>
+            <div className="grid gap-1.5"><p className="flex justify-between gap-3 text-sm"><span>Set aside</span>{toSetAside === 0 ? <span className="flex items-center gap-1 font-semibold text-good"><CircleCheck size={16} aria-hidden />Done</span> : <span className="num">{setAsidePercent}%</span>}</p><Progress label={`${name} set aside`} percent={setAsidePercent} tone="bg-accent" /><p className="text-sm text-muted">{formatPeso(setAside)}{toSetAside > 0 && `, ${formatPeso(toSetAside)} to go`}</p>
+              {elsewhere(b).map(([m, amount]) => <button key={m} type="button" onClick={() => setMonth(m)} className="min-h-9 text-left text-sm font-medium text-brand underline">{formatPeso(amount)} is set aside for {formatMonth(m)}</button>)}</div>
             <div className="grid gap-1.5"><p className="flex justify-between gap-3 text-sm"><span>Spent</span><span className={`num ${level === 'over' ? 'font-semibold text-bad' : level === 'warning' ? 'font-semibold text-warn' : ''}`}>{percent}%</span></p><Progress label={`${name} spent`} percent={percent} tone={level === 'over' ? 'bg-bad' : level === 'warning' ? 'bg-warn' : 'bg-brand'} /><p className="text-sm text-muted">{formatPeso(spent)}. {level === 'over' ? (spent > b.amount ? `Over by ${formatPeso(spent - b.amount)}` : 'Budget fully used') : `${formatPeso(b.amount - spent)} left${level === 'warning' ? ', almost used up' : ''}`}</p></div>
             <div className="mt-auto grid grid-cols-2 gap-2"><Button className="!px-2" onClick={() => open('budgetFund', { budget: b, month })}>Set aside</Button><Button variant="secondary" className="!px-2" onClick={() => open('budgetRecords', { budget: b, month })}>Records ({data.budget_funds.filter((f) => f.budget_id === b.id && f.month === month).length})</Button></div>
-          </li>))}</ul>
+          </li>); })}</ul>
       </> : <Card><Empty title="No budgets yet" action={<Button onClick={() => open('budget', { month })}>Add budget</Button>}>Set a monthly limit for a category, then record the money you set aside for it.</Empty></Card>}
     </Page>
   );

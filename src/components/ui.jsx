@@ -122,17 +122,21 @@ export function Sheet({ title, children }) {
 export function Form({ onSubmit, submit = 'Save', danger, children, disabled, fill }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [double, setDouble] = useState(''); // the warning about a record that looks the same
+  const saving = useRef(false); // set at once, so a fast double tap cannot save twice
   const send = async (e) => {
     e.preventDefault();
-    if (busy) return;
+    if (saving.current) return;
+    saving.current = true;
     setBusy(true); setError('');
-    try { await onSubmit(); } catch (err) { setError(err.message); } finally { setBusy(false); }
+    try { await onSubmit(Boolean(double)); } catch (err) { if (err.double) setDouble(err.message); else setError(err.message); } finally { saving.current = false; setBusy(false); }
   };
   return (
-    <form onSubmit={send} className={fill ? 'flex flex-1 flex-col gap-4 [&>button:last-child]:mt-auto' : 'grid grid-cols-1 gap-4'}>
+    <form onSubmit={send} onChange={() => double && setDouble('')} className={fill ? 'flex flex-1 flex-col gap-4 [&>button:last-child]:mt-auto' : 'grid grid-cols-1 gap-4'}>
       {children}
+      {double && <div ref={(el) => el?.nextElementSibling?.parentElement?.lastElementChild?.scrollIntoView({ block: 'nearest' })}><Notice>{double}</Notice></div>}
       {error && <Notice tone="bad">{error}</Notice>}
-      <Button type="submit" variant={danger ? 'danger' : 'primary'} disabled={busy || disabled} className="min-h-12 w-full">{busy ? 'Saving…' : submit}</Button>
+      <Button type="submit" variant={danger ? 'danger' : 'primary'} disabled={busy || disabled} className="min-h-12 w-full">{busy ? 'Saving…' : double ? 'Save anyway' : submit}</Button>
     </form>
   );
 }

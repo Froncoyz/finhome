@@ -135,7 +135,10 @@ It then runs by itself every day at 8:00 AM Manila time.
 Do these in order. Your records stay as they are.
 
 1. In Supabase, open **SQL Editor** and start a new query.
-2. Open `supabase/update-1.sql`, copy everything, paste it, and press **Run**. Run it once. Do **not** run `setup.sql` again.
+2. Run the update files you have not run yet, one at a time and in this order. Do **not** run `setup.sql` again.
+   - `supabase/update-1.sql`: audit logs, savings accounts, set-aside money, category order
+   - `supabase/update-2.sql`: locked audit logs and protection from double entries
+   - "This update is already installed" means you can skip that file.
 3. Copy the new project files over your current project folder and replace the old ones.
 4. In that folder, run:
 
@@ -145,9 +148,7 @@ git commit -m "Update FinHome"
 git push
 ```
 
-5. Netlify publishes the new version by itself. Then close and reopen FinHome, or refresh it twice.
-
-Update the database first. The old version keeps working with the updated database, but the new version needs the update.
+5. Netlify publishes the new version by itself. Then refresh FinHome twice.
 
 ---
 
@@ -159,7 +160,9 @@ Update the database first. The old version keeps working with the updated databa
 | "Your data could not be loaded" | Check that `setup.sql` ran in the same project as your URL and key. |
 | Confirmation email does not arrive | Check Spam, then Part 7 steps 4 and 5. |
 | The email link opens `localhost` | Fix the **Site URL** in Part 7. |
-| "The database needs an update" | Run `supabase/update-1.sql` in the SQL Editor. |
+| "The database needs an update" | Run `supabase/update-1.sql`, then `supabase/update-2.sql` in the SQL Editor. |
+| "Wrong email or password" | Use the password you made in FinHome, not your Gmail password or the Gmail app password. Or choose **Forgot password?** on the login page. |
+| The password link opens the wrong site or `localhost` | Fix the **Site URL** and **Redirect URLs** in Part 7. |
 | Your partner sees a Netlify "This site is private" page | In Netlify, open **Project configuration > General > Visitor access > Project visibility** and choose **Public**. |
 | Test email fails | Check the `test-email` log in Netlify. `535` means the Gmail address or app password is wrong. |
 | `Missing environment variable` | Add the named variable in Netlify, then deploy again. |
@@ -189,8 +192,10 @@ Use two real accounts, plus a third outside account before you turn off sign-ups
 - A loan payment covers the oldest unpaid installment first. Extra goes to the next ones.
 - "Twice a month" repeats 15 days apart in the calendar, such as the 15th and 30th.
 - A budget applies to every month until you change it.
-- **Audit Logs** list who added, edited or deleted a record. Entries cannot be changed in the app. Records from before the update are listed as added.
-- Money set aside for a budget is a record only. It becomes spending when you add an expense.
+- **Audit Logs** list who added, edited or deleted a record. Entries cannot be edited or deleted, even with the secret key. Records from before the update are listed as added.
+- FinHome refuses the same record twice within 5 seconds, and warns you when a new record looks like an old one.
+- To change your password, open **Settings > Change password**, then use the link in your email.
+- Money set aside for a budget belongs to one month. It is a record only. It becomes spending when you add an expense.
 - A savings account's balance now is money you already had, so it does not change this month's totals.
 - An archived fund must have a zero balance.
 - An overdue reminder that failed is retried for up to 7 days.

@@ -12,6 +12,13 @@ function Frame({ title, intro, children }) {
     </main>
   );
 }
+function Password({ label, hint, ...props }) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="grid grid-cols-1 gap-1.5"><Field label={label} hint={hint}><input className="field" type={show ? 'text' : 'password'} required autoCapitalize="none" autoCorrect="off" spellCheck={false} {...props} /></Field>
+      <label className="flex min-h-9 w-fit items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-brand" checked={show} onChange={(e) => setShow(e.target.checked)} />Show password</label></div>
+  );
+}
 const run = async (promise) => { const { data, error } = await promise; if (error) throw new Error(friendly(error)); return data; };
 
 export function Auth() {
@@ -38,7 +45,7 @@ export function Auth() {
         <Form key={mode} onSubmit={submit} submit={text[1]}>
           {mode === 'signup' && <Field label="Your name"><input className="field" required maxLength={60} autoComplete="name" {...bind('name')} /></Field>}
           <Field label="Email"><input className="field" type="email" required autoComplete="email" {...bind('email')} /></Field>
-          {mode !== 'reset' && <Field label="Password" hint={mode === 'signup' ? 'At least 8 characters.' : undefined}><input className="field" type="password" required minLength={mode === 'signup' ? 8 : undefined} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} {...bind('password')} /></Field>}
+          {mode !== 'reset' && <Password label="Password" hint={mode === 'signup' ? 'At least 8 characters. This is only for FinHome, not your Gmail password.' : undefined} minLength={mode === 'signup' ? 8 : undefined} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} {...bind('password')} />}
         </Form>
       )}
       <div className="mt-3 flex flex-wrap justify-center gap-x-2">
@@ -50,12 +57,24 @@ export function Auth() {
 }
 
 export function NewPassword() {
-  const { setRecovery, notify } = useApp();
+  const { session, setRecovery, notify } = useApp();
   const [password, setPassword] = useState('');
+  const [again, setAgain] = useState('');
+  const [others, setOthers] = useState(false);
+  const save = async () => {
+    if (password !== again) throw new Error('The two passwords do not match.');
+    await run(supabase.auth.updateUser({ password }));
+    if (others) await run(supabase.auth.signOut({ scope: 'others' }));
+    window.history.replaceState(null, '', '/');
+    setRecovery(false);
+    notify('Password changed. Use it on all your devices.', true);
+  };
   return (
-    <Frame title="Choose a new password">
-      <Form submit="Save new password" onSubmit={async () => { await run(supabase.auth.updateUser({ password })); setRecovery(false); notify('Password changed'); }}>
-        <Field label="New password" hint="At least 8 characters."><input className="field" type="password" required minLength={8} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+    <Frame title="Choose a new password" intro={session?.user?.email}>
+      <Form submit="Save new password" onSubmit={save}>
+        <Password label="New password" hint="At least 8 characters." minLength={8} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        <Password label="New password again" minLength={8} autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} />
+        <label className="flex min-h-11 items-center gap-3"><input type="checkbox" className="size-5 shrink-0 accent-brand" checked={others} onChange={(e) => setOthers(e.target.checked)} />Log out my other devices</label>
       </Form>
     </Frame>
   );

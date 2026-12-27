@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { supabase } from '../lib/supabase.js';
+import { checkDouble } from '../lib/duplicates.js';
 import { useApp } from '../lib/store.jsx';
 import { centsToText, formatPeso, parsePesos, splitAmount } from '../lib/money.js';
 import { addMonthsToMonth, formatDate, formatMonth, monthOf } from '../lib/dates.js';
@@ -91,8 +92,9 @@ function ExpenseForm({ expense, bill, index, fundId }) {
   const amount = parsePesos(v.amount) ?? 0;
   const paidBy = fund ? fund.owner_id : v.type === 'personal' ? userId : v.source;
 
-  const save = async () => {
+  const save = async (sure) => {
     const cents = money(v.amount);
+    if (!expense) checkDouble(data, 'expenses', { amount: cents, date: v.date, category_id: v.category_id }, sure);
     let shares = [];
     if (v.type === 'shared') {
       const [one, two] = members;
@@ -151,10 +153,11 @@ function ExpenseForm({ expense, bill, index, fundId }) {
 }
 
 function IncomeForm({ income, item }) {
-  const { household, userId, today, act, close } = useApp();
+  const { data, household, userId, today, act, close } = useApp();
   const [v, set] = useFields({ amount: centsToText(income?.amount ?? item?.amount), date: income?.date ?? today, source: income?.source ?? item?.source ?? 'Salary', notes: income?.notes ?? item?.name ?? '' });
-  const save = async () => {
+  const save = async (sure) => {
     const row = { amount: money(v.amount), date: v.date, source: v.source, notes: v.notes.trim() || null };
+    if (!income) checkDouble(data, 'incomes', { ...row, owner_id: userId }, sure);
     if (item) await act(supabase.rpc('confirm_recurring_income', { p_id: item.id, p_index: item.next_index, p_amount: row.amount, p_date: row.date }), 'Income received');
     else if (income) await act(supabase.from('incomes').update(row).eq('id', income.id), 'Income updated');
     else await act(supabase.from('incomes').insert({ ...row, household_id: household.id, owner_id: userId }), 'Income added');
@@ -178,9 +181,10 @@ function RecurringForm({ item, kind = item?.kind ?? 'bill' }) {
   const cats = data.categories.filter((c) => !c.archived || c.id === item?.category_id);
   const [v, set] = useFields({ name: item?.name ?? '', amount: centsToText(item?.amount), type: item?.type ?? (isBill && both ? 'shared' : 'personal'), category_id: item?.category_id ?? cats[0]?.id,
     source: item?.source ?? 'Salary', frequency: item?.frequency ?? 'monthly', anchor_date: item?.anchor_date ?? today, percent: centsToText(item?.slot1_bp ?? household.default_slot1_bp) });
-  const save = async () => {
+  const save = async (sure) => {
     const row = { name: v.name.trim(), amount: money(v.amount), type: v.type, owner_id: v.type === 'personal' ? userId : null, category_id: isBill ? v.category_id : null,
       source: isBill ? null : v.source, frequency: v.frequency, anchor_date: v.anchor_date, slot1_bp: percentBp(v.percent) };
+    if (!item) checkDouble(data, 'recurring_items', { ...row, kind }, sure);
     if (item && (item.frequency !== v.frequency || item.anchor_date !== v.anchor_date)) row.next_index = 0; // new schedule starts from its first date
     if (item) await act(supabase.from('recurring_items').update(row).eq('id', item.id), isBill ? 'Bill updated' : 'Recurring income updated');
     else await act(supabase.from('recurring_items').insert({ ...row, kind, household_id: household.id }), isBill ? 'Bill added' : 'Recurring income added');
@@ -229,8 +233,9 @@ function LoanForm({ loan }) {
   const generate = () => { try { setRows(generateSchedule(terms()).map((r) => ({ ...r, amount: centsToText(r.amount) }))); setError(''); } catch (e) { setError(e.message); } };
   const edit = (i, key, value) => setRows((old) => old.map((r, j) => (j === i ? { ...r, [key]: value } : r)));
   const total = rows?.reduce((t, r) => t + (parsePesos(r.amount) ?? 0), 0) ?? 0;
-  const save = async () => {
+  const save = async (sure) => {
     const t = terms();
+    if (!loan) checkDouble(data, 'loans', { lender: v.lender, principal: t.principal, start_date: v.start_date }, sure);
     const schedule = rows ? rows.map((r) => ({ due_date: r.due_date, amount: money(r.amount, 'payment amount') })) : generateSchedule(t);
     if (schedule.some((s) => !s.due_date)) throw new Error('Every payment needs a due date.');
     const bp = v.ownership === 'joint' ? percentBp(v.percent) : 0;
@@ -284,7 +289,8 @@ function PaymentForm({ loanId, payment }) {
   if (!loan) return <Sheet title="Loan payment"><p className="mb-4 text-muted">You have no unpaid loans.</p><Button className="w-full" onClick={() => open('loan')}>Add a loan</Button></Sheet>;
   const s = loanStatus(data, loan, today);
   const theirs = loan.ownership === 'individual' && loan.owner_id !== userId;
-  const save = async () => {
+  const save = async (sure) => {
+    if (!payment) checkDouble(data, 'loan_payments', { loan_id: v.loan_id, amount: money(v.amount), date: v.date }, sure);
     await act(supabase.rpc('save_loan_payment', { p: { id: payment?.id, loan_id: v.loan_id, amount: money(v.amount), date: v.date, paid_by: theirs ? userId : v.paid_by, notes: v.notes } }), payment ? 'Payment updated' : 'Payment added');
     close();
   };
@@ -312,13 +318,14 @@ function FundForm({ fund, type = fund?.fund_type ?? 'goal', ownership }) {
     target_date: fund?.target_date ?? '', refill_amount: centsToText(fund?.refill_amount), notes: fund?.notes ?? '' });
   const auto = emergency ? emergencyStatus(data, { id: 'new', starting_balance: 0, target_mode: 'months', target_months: 1, essential_estimate: null, owner_id: v.ownership === 'individual' ? userId : null }, today).auto : null;
   const months = v.target_mode === 'months';
-  const save = async () => {
+  const save = async (sure) => {
     const target_amount = months ? null : money(v.target_amount, 'target', { optional: !emergency });
     const estimate = emergency ? money(v.essential_estimate, 'monthly cost', { optional: true }) : null;
     if (months && !estimate && auto.expenses + auto.loans === 0) throw new Error('Enter your essential monthly cost. There are not enough records to compute it yet.');
     const row = { name: emergency ? (v.ownership === 'joint' ? 'Joint emergency fund' : 'My emergency fund') : v.name.trim(), purpose: v.purpose.trim() || null, kept_in: v.kept_in, starting_balance: money(v.starting_balance || '0', 'starting balance', { zero: true }),
       target_mode: v.target_mode, target_amount, target_months: months ? Number(v.target_months) : null, essential_estimate: estimate, target_date: v.target_date || null,
       refill_amount: emergency ? money(v.refill_amount, 'refill amount', { optional: true }) : null, notes: v.notes.trim() || null };
+    if (!fund && !emergency) checkDouble(data, 'savings_goals', { name: row.name, fund_type: type, owner_id: v.ownership === 'individual' ? userId : null }, sure);
     if (fund) await act(supabase.from('savings_goals').update(row).eq('id', fund.id), account ? 'Account updated' : emergency ? 'Emergency fund updated' : 'Savings goal updated');
     else await act(supabase.from('savings_goals').insert({ ...row, fund_type: type, household_id: household.id, ownership: v.ownership, owner_id: v.ownership === 'individual' ? userId : null }), account ? 'Savings account added' : emergency ? 'Emergency fund added' : 'Savings goal added');
     close();
@@ -359,7 +366,8 @@ function FundTxForm({ goalId, type = 'goal', kind = 'deposit', tx }) {
   if (!fund) return <Sheet title={emergency ? 'Emergency fund' : 'Savings'}><p className="mb-4 text-muted">{emergency ? 'Create an emergency fund first.' : 'Add a savings account or goal first.'}</p><Button className="w-full" onClick={() => open('fund', { type: emergency ? type : 'account' })}>{emergency ? 'Create emergency fund' : 'Add savings account'}</Button>{!emergency && <Button variant="secondary" className="mt-3 w-full" onClick={() => open('fund', { type: 'goal' })}>Add savings goal</Button>}</Sheet>;
   const using = emergency && v.kind === 'withdrawal';
   const undo = tx ? (tx.kind === 'withdrawal' ? tx.amount : -tx.amount) : 0;
-  const save = async () => {
+  const save = async (sure) => {
+    if (!tx) checkDouble(data, 'savings_transactions', { goal_id: v.goal_id, kind: v.kind, amount: money(v.amount), date: v.date }, sure);
     await act(supabase.rpc('save_fund_transaction', { p: { id: tx?.id, goal_id: v.goal_id, kind: v.kind, amount: money(v.amount), date: v.date, user_id: v.user_id, reason: using ? v.reason : null, notes: v.notes } }), tx ? 'Transaction updated' : { deposit: 'Deposit added', withdrawal: 'Withdrawal recorded', interest: 'Interest added' }[v.kind]);
     close();
   };
@@ -397,8 +405,9 @@ function SettleForm({ settlement }) {
   const people = usePeople();
   const owed = netOwed(data, userId, partner.user_id);
   const [v, set] = useFields({ from: settlement?.from_user ?? (owed >= 0 ? partner.user_id : userId), amount: centsToText(settlement?.amount ?? (owed ? Math.abs(owed) : null)), date: settlement?.date ?? today, notes: settlement?.notes ?? '' });
-  const save = async () => {
+  const save = async (sure) => {
     const row = { from_user: v.from, to_user: members.find((m) => m.user_id !== v.from).user_id, amount: money(v.amount), date: v.date, notes: v.notes.trim() || null };
+    if (!settlement) checkDouble(data, 'settlements', row, sure);
     await act(settlement ? supabase.from('settlements').update(row).eq('id', settlement.id) : supabase.from('settlements').insert({ ...row, household_id: household.id }), settlement ? 'Settlement updated' : 'Settlement added');
     close();
   };
@@ -455,8 +464,9 @@ function BudgetFundForm({ budget, fund, month: startMonth }) {
   const [v, set] = useFields({ month: first, amount: centsToText(fund?.amount ?? (left || null)), date: fund?.date ?? today, user_id: fund?.user_id ?? userId, notes: fund?.notes ?? '' });
   const s = budgetStatus(data, b, v.month);
   const months = [...new Set([first, now, addMonthsToMonth(now, 1), addMonthsToMonth(now, 2)])].sort();
-  const save = async () => {
+  const save = async (sure) => {
     const row = { month: v.month, amount: money(v.amount), date: v.date, user_id: v.user_id, notes: v.notes.trim() || null };
+    if (!fund) checkDouble(data, 'budget_funds', { ...row, budget_id: b.id }, sure);
     await act(fund ? supabase.from('budget_funds').update(row).eq('id', fund.id) : supabase.from('budget_funds').insert({ ...row, household_id: household.id, budget_id: b.id }), fund ? 'Set-aside money updated' : 'Money set aside');
     close();
   };
@@ -464,10 +474,13 @@ function BudgetFundForm({ budget, fund, month: startMonth }) {
     <Sheet title={fund ? 'Edit set-aside money' : `Set aside for ${data.categories.find((c) => c.id === b.category_id)?.name}`}>
       <Form onSubmit={save} submit={fund ? 'Save' : 'Done, record it'}>
         <Field label="Amount" hint={`${formatPeso(s.setAside)} of ${formatPeso(b.amount)} is set aside for ${formatMonth(v.month)}.`}><MoneyInput big autoFocus value={v.amount} onChange={set('amount')} /></Field>
-        <div className="grid grid-cols-2 gap-3">
+        {fund ? <div className="grid grid-cols-2 gap-3">
           <Field label="For the month of"><Select value={v.month} onChange={set('month')} items={months.map((m) => [m, formatMonth(m)])} /></Field>
           <DateField value={v.date} onChange={set('date')} />
-        </div>
+        </div> : <>
+          <p className="rounded-xl bg-sunken px-4 py-3 text-sm">For the budget of <strong>{formatMonth(v.month)}</strong>. To use another month, close this and change the month on the Budgets page.</p>
+          <DateField label="Date set aside" value={v.date} onChange={set('date')} />
+        </>}
         {people.length > 1 && <Field label="Set aside by"><Select value={v.user_id} onChange={set('user_id')} items={people} /></Field>}
         <Notes value={v.notes} onChange={set('notes')} />
         <p className="text-sm text-muted">This only records that you separated the money. Add an expense when you spend it.</p>
@@ -594,13 +607,24 @@ export function useDetails() {
   };
 }
 
+function LogOut() {
+  const { session, close } = useApp();
+  const out = async () => { await supabase.auth.signOut({ scope: 'local' }); close(); };
+  return (
+    <Sheet title="Log out?">
+      <p className="mb-4 text-muted">You are logged in as <span className="font-medium break-words text-ink">{session?.user?.email}</span>. Your other devices stay logged in.</p>
+      <div className="flex gap-3"><Button variant="secondary" className="flex-1" onClick={close}>Stay</Button><Button className="flex-1" onClick={out}>Log out</Button></div>
+    </Sheet>
+  );
+}
+
 function AddMenu() {
   const { open } = useApp();
   const items = [['Expense', 'expense'], ['Income', 'income'], ['Loan payment', 'payment'], ['Savings deposit', 'fundTx', { type: 'goal' }], ['Emergency fund deposit', 'fundTx', { type: 'emergency' }]];
   return <Sheet title="What do you want to add?"><div className="grid gap-2">{items.map(([label, name, props]) => <Button key={label} variant="secondary" className="min-h-14 !justify-start" onClick={() => open(name, props)}>{label}</Button>)}</div></Sheet>;
 }
 
-const FORMS = { add: AddMenu, expense: ExpenseForm, income: IncomeForm, recurring: RecurringForm, loan: LoanForm, payment: PaymentForm, fund: FundForm, fundTx: FundTxForm, useEmergency: UseEmergency, settle: SettleForm, budget: BudgetForm, budgetFund: BudgetFundForm, budgetRecords: BudgetRecords, category: CategoryForm, detail: Detail };
+const FORMS = { add: AddMenu, logOut: LogOut, expense: ExpenseForm, income: IncomeForm, recurring: RecurringForm, loan: LoanForm, payment: PaymentForm, fund: FundForm, fundTx: FundTxForm, useEmergency: UseEmergency, settle: SettleForm, budget: BudgetForm, budgetFund: BudgetFundForm, budgetRecords: BudgetRecords, category: CategoryForm, detail: Detail };
 export function FormHost() {
   const { form } = useApp();
   if (!form) return null;

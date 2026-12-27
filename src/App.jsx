@@ -1,8 +1,8 @@
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, BarChart3, HandCoins, History, Home, Landmark, Menu, PiggyBank, Plus, ReceiptText, Scale, Settings as Gear, ShieldCheck, Target, WifiOff, X } from 'lucide-react';
+import { ArrowUp, BarChart3, HandCoins, History, Home, Landmark, LogOut, Menu, PiggyBank, Plus, ReceiptText, Scale, Settings as Gear, ShieldCheck, Target, WifiOff, X } from 'lucide-react';
 import { AppProvider, useApp } from './lib/store.jsx';
-import { configured } from './lib/supabase.js';
+import { configured, linkExpired } from './lib/supabase.js';
 import { dueItems } from './lib/finance.js';
 import { Button, Notice } from './components/ui.jsx';
 import { FormHost } from './components/forms.jsx';
@@ -20,14 +20,18 @@ const NAV = [['/', 'Home', Home], ['/expenses', 'Expenses', ReceiptText], ['/inc
   ['/emergency', 'Emergency Fund', ShieldCheck], ['/settle', 'Settle Up', Scale], ['/budgets', 'Budgets', Target], ['/reports', 'Reports', BarChart3], ['/audit', 'Audit Logs', History], ['/settings', 'Settings', Gear]];
 
 function NavList({ small, onPick }) {
-  const { data, today, userId } = useApp();
+  const { data, today, userId, open } = useApp();
   const due = dueItems(data, today, 0).filter((i) => !i.owner_id || i.owner_id === userId).length;
   return (
     <nav aria-label="Main" className="grid gap-1">{NAV.map(([to, label, Icon]) => (
       <NavLink key={to} to={to} end={to === '/'} onClick={onPick} title={small ? label : undefined} className={({ isActive }) => `relative flex min-h-11 items-center gap-3 rounded-xl font-medium ${small ? 'justify-center' : 'px-3'} ${isActive ? 'bg-sunken text-brand' : 'text-muted hover:bg-sunken'}`}>
         <Icon size={20} className="shrink-0" aria-hidden /><span className={small ? 'sr-only' : 'truncate'}>{label}</span>
         {to === '/' && due > 0 && <span className={`num grid min-w-5 place-items-center rounded-full bg-bad px-1.5 text-xs font-bold text-surface ${small ? 'absolute top-0.5 right-0.5' : ''}`}><span className="sr-only">Payments due: </span>{due}</span>}
-      </NavLink>))}</nav>
+      </NavLink>))}
+      <button type="button" title={small ? 'Log out' : undefined} onClick={() => { onPick?.(); open('logOut'); }} className={`mt-2 flex min-h-11 items-center gap-3 rounded-xl border-t border-line font-medium text-muted hover:bg-sunken ${small ? 'justify-center' : 'px-3'}`}>
+        <LogOut size={20} className="shrink-0" aria-hidden /><span className={small ? 'sr-only' : ''}>Log out</span>
+      </button>
+    </nav>
   );
 }
 const Brand = () => <span className="flex min-w-0 items-center gap-2.5 text-lg font-bold"><img src="/icon.svg" alt="" className="size-8 rounded-lg" />FinHome</span>;
@@ -101,6 +105,12 @@ function Shell() {
 const Center = ({ children }) => <main className="grid min-h-dvh place-content-center justify-items-center gap-4 p-6 text-center">{children}</main>;
 
 function Gate() {
+  const { notify } = useApp();
+  useEffect(() => {
+    if (!linkExpired) return;
+    notify('This email link has expired or was already used. Ask for a new one.');
+    window.history.replaceState(null, '', window.location.pathname);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const { session, recovery, status, message, household, refresh, online } = useApp();
   let view;
   if (session === undefined) view = <Center><p role="status" className="text-muted">Loading…</p></Center>;

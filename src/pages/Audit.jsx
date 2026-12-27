@@ -1,12 +1,10 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Lock, Pencil, Plus, Trash2 } from 'lucide-react';
 import { friendly, supabase } from '../lib/supabase.js';
 import { useApp } from '../lib/store.jsx';
 import { formatPeso } from '../lib/money.js';
 import { formatDate, formatMonth, todayManila } from '../lib/dates.js';
 import { Button, Card, Empty, Field, Money, Notice, Page } from '../components/ui.jsx';
-import { useDetails } from '../components/forms.jsx';
 
 const THINGS = { expenses: 'an expense', incomes: 'an income', loans: 'a loan', loan_payments: 'a loan payment', savings_goals: 'a savings or emergency fund', savings_transactions: 'a savings transaction',
   settlements: 'a settlement', budgets: 'a budget', budget_funds: 'money set aside', recurring_items: 'a recurring item', categories: 'a category', households: 'the household settings' };
@@ -19,8 +17,6 @@ const timeOf = (iso) => new Intl.DateTimeFormat('en-PH', { timeZone: 'Asia/Manil
 
 export default function Audit() {
   const { data, members, userId, person, today } = useApp();
-  const details = useDetails();
-  const navigate = useNavigate();
   const [f, setF] = useState({ actor: '', action: '', entity: '' });
   const [size, setSize] = useState(PAGE);
   const [state, setState] = useState({ rows: null, error: '' });
@@ -48,14 +44,8 @@ export default function Audit() {
     if (typeof value === 'boolean') return value ? 'yes' : 'no';
     return String(value);
   };
-  const opener = (r) => {
-    const find = (table) => data[table].find((x) => x.id === r.record_id);
-    const jobs = { expenses: 'Expense', incomes: 'Income', loan_payments: 'Payment', savings_transactions: 'FundTx', settlements: 'Settlement', budget_funds: 'SetAside' };
-    if (jobs[r.entity] && find(r.entity)) return () => details[jobs[r.entity]](find(r.entity));
-    if (r.entity === 'loans' && find('loans')) return () => navigate(`/loans/${r.record_id}`);
-    if (r.entity === 'savings_goals' && find('savings_goals')) return () => navigate(find('savings_goals').fund_type === 'emergency' ? '/emergency' : `/savings/${r.record_id}`);
-    return null;
-  };
+  // Money set aside also says which month it is for.
+  const monthFor = (r) => { const f = r.entity === 'budget_funds' && !r.label?.includes('(') && data.budget_funds.find((x) => x.id === r.record_id); return f ? ` (${formatMonth(f.month)})` : ''; };
   const days = [];
   for (const r of (state.rows ?? []).slice(0, size)) {
     const day = todayManila(new Date(r.created_at));
@@ -63,8 +53,8 @@ export default function Audit() {
     days.at(-1).rows.push(r);
   }
   return (
-    <Page title="Audit Logs">
-      <p className="text-muted">Everything added, edited or deleted in your household. Entries cannot be changed.</p>
+    <Page title="Audit Logs" action={<span className="flex items-center gap-1.5 rounded-lg bg-sunken px-3 py-1.5 text-sm font-medium"><Lock size={15} aria-hidden />View only</span>}>
+      <p className="text-muted">Everything added, edited or deleted in your household. Nobody can edit or delete these entries.</p>
       <Card className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Field label="Person"><select className="field" value={f.actor} onChange={set('actor')}><option value="">Everyone</option>{members.map((m) => <option key={m.user_id} value={m.user_id}>{m.user_id === userId ? 'Me' : m.name}</option>)}</select></Field>
         <Field label="Action"><select className="field" value={f.action} onChange={set('action')}><option value="">All actions</option><option value="added">Added</option><option value="edited">Edited</option><option value="deleted">Deleted</option></select></Field>
@@ -75,21 +65,19 @@ export default function Audit() {
         <Card key={day}><h2 className="mb-1 font-semibold">{day === today ? 'Today' : formatDate(day)}</h2>
           <ul>{rows.map((r) => {
             const [Icon, tone] = ACTIONS[r.action];
-            const go = opener(r);
             const joined = r.entity === 'household_members';
-            const Tag = go ? 'button' : 'div';
             return (
               <li key={r.id} className="border-t border-line first:border-0">
-                <Tag {...(go ? { type: 'button', onClick: go } : {})} className={`flex items-start gap-3 py-3 text-left ${go ? '-mx-2 w-[calc(100%+1rem)] rounded-xl px-2 hover:bg-sunken' : 'w-full'}`}>
+                <div className="flex items-start gap-3 py-3">
                   <span className={`grid size-9 shrink-0 place-items-center rounded-full ${tone}`}><Icon size={17} aria-hidden /></span>
                   <span className="min-w-0 flex-1">
                     <span className="block"><span className="font-semibold">{r.actor_id === userId ? 'You' : person(r.actor_id)?.name ?? 'Someone'}</span> {joined ? 'joined the household' : `${r.action} ${THINGS[r.entity] ?? 'a record'}`}</span>
-                    {!joined && r.entity !== 'households' && r.label && <span className="block truncate font-medium">{r.label}</span>}
+                    {!joined && r.entity !== 'households' && r.label && <span className="block truncate font-medium">{r.label}{monthFor(r)}</span>}
                     {r.changes.map((c) => <span key={c.field} className="block text-sm break-words text-muted">{FIELDS[c.field] ?? c.field[0].toUpperCase() + c.field.slice(1).replaceAll('_', ' ')}: {show(c.field, c.from)} → <span className="text-ink">{show(c.field, c.to)}</span></span>)}
                     <time dateTime={r.created_at} className="block text-sm text-muted">{timeOf(r.created_at)}</time>
                   </span>
                   {r.amount !== null && <Money cents={r.amount} className="font-semibold" />}
-                </Tag>
+                </div>
               </li>
             );
           })}</ul>
