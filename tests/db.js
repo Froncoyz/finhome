@@ -2,7 +2,7 @@
 import { PGlite, types } from '@electric-sql/pglite';
 import { readFileSync, readdirSync } from 'node:fs';
 
-export async function openDb() {
+export async function openDb({ upTo = '999' } = {}) {
   const db = new PGlite({ parsers: { [types.INT8]: Number, [types.DATE]: (v) => v } });
   await db.exec(`
     create role anon; create role authenticated; create role service_role bypassrls;
@@ -19,7 +19,7 @@ export async function openDb() {
     create publication supabase_realtime;
     alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
   `);
-  for (const f of readdirSync('supabase/migrations').sort()) await db.exec(readFileSync(`supabase/migrations/${f}`, 'utf8'));
+  for (const f of readdirSync('supabase/migrations').sort().filter((x) => x <= upTo)) await db.exec(readFileSync(`supabase/migrations/${f}`, 'utf8'));
   // Runs SQL exactly as a logged-in user would, with all security rules on.
   const as = (uid, sql, params = [], role = 'authenticated') => db.transaction(async (tx) => {
     await tx.query(`select set_config('app.uid', $1, true)`, [uid ?? '']);
@@ -32,7 +32,7 @@ export async function openDb() {
 }
 
 export const TABLES = ['categories', 'recurring_items', 'savings_goals', 'expenses', 'expense_splits', 'incomes', 'loans', 'loan_shares',
-  'loan_schedule', 'loan_payments', 'savings_transactions', 'settlements', 'budgets'];
+  'loan_schedule', 'loan_payments', 'savings_transactions', 'settlements', 'budgets', 'budget_funds'];
 export async function loadAs(as, uid) {
   const out = {};
   for (const t of TABLES) out[t] = (await as(uid, `select * from public.${t}`)).rows;

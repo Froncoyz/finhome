@@ -105,8 +105,9 @@ export function remainingDebt(data, today, userId = null) {
 export const fundTransactions = (data, goalId) => data.savings_transactions.filter((t) => t.goal_id === goalId);
 export const fundBalance = (data, goal) =>
   goal.starting_balance + sum(fundTransactions(data, goal.id), (t) => (t.kind === 'withdrawal' ? -t.amount : t.amount));
+// 'goal' covers savings goals and savings accounts. The emergency fund is always separate.
 export const totalFunds = (data, fundType, ownership) =>
-  sum(data.savings_goals.filter((g) => g.fund_type === fundType && (!ownership || g.ownership === ownership)), (g) => fundBalance(data, g));
+  sum(data.savings_goals.filter((g) => (g.fund_type === 'emergency') === (fundType === 'emergency') && (!ownership || g.ownership === ownership)), (g) => fundBalance(data, g));
 
 export function monthlyNeeded(remaining, targetDate, today) {
   if (!targetDate || remaining <= 0) return null;
@@ -197,5 +198,7 @@ export function dueItems(data, today, horizonDays = 14) {
 export function budgetStatus(data, budget, month) {
   const spent = sum(data.expenses.filter((e) => e.category_id === budget.category_id && monthOf(e.date) === month));
   const percent = Math.floor((spent * 100) / budget.amount);
-  return { spent, percent, level: percent >= 100 ? 'over' : percent >= 80 ? 'warning' : 'ok' };
+  const setAside = sum(data.budget_funds.filter((f) => f.budget_id === budget.id && f.month === month));
+  const toSetAside = Math.max(0, budget.amount - setAside);
+  return { setAside, toSetAside, setAsidePercent: Math.min(100, Math.floor((setAside * 100) / budget.amount)), spent, percent, level: percent >= 100 ? 'over' : percent >= 80 ? 'warning' : 'ok' };
 }

@@ -58,7 +58,7 @@ export function LoanPage() {
         <Progress label="Paid" percent={s.percent} />
         <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4"><Stat label="Paid" sub={`${s.percent}%`}><Money cents={s.paid} /></Stat><Stat label="Total to pay"><Money cents={s.total} /></Stat><Stat label="Next due" sub={s.next && formatPeso(s.next.remaining)}>{s.next ? formatDate(s.next.due_date) : 'None'}</Stat><Stat label="Overdue"><Money cents={s.overdue} className={s.overdue ? 'text-bad' : ''} /></Stat></dl>
         <Button variant="secondary" onClick={manage}>Loan details</Button></Card>
-      <div className="grid items-start gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Card><Heading>Payment schedule</Heading><ol className="max-h-96 overflow-y-auto">{s.rows.map((r) => <li key={r.seq} className="flex min-h-12 items-center justify-between gap-3 border-t border-line first:border-0"><span>{formatDate(r.due_date)}</span><span className="text-right"><Money cents={r.amount} className="block font-medium" /><span className={`text-sm ${r.overdue ? 'text-bad' : r.remaining ? 'text-muted' : 'text-good'}`}>{r.remaining === 0 ? 'Paid' : r.overdue ? `${formatPeso(r.remaining)} overdue` : r.covered ? `${formatPeso(r.remaining)} left` : 'Not yet paid'}</span></span></li>)}</ol></Card>
         <Card><Heading>Payment history</Heading>{payments.length ? <ul>{payments.map((r) => <ActivityRow key={r.id} row={r} />)}</ul> : <p className="text-muted">No payments yet.</p>}</Card>
       </div>

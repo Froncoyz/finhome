@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { Download, Plus } from 'lucide-react';
+import { CircleCheck, Download, Pencil, Plus } from 'lucide-react';
 import { useApp } from '../lib/store.jsx';
 import { centsToText, formatPeso } from '../lib/money.js';
 import { formatDate, monthOf } from '../lib/dates.js';
-import { budgetStatus, categorySpending, emergencyStatus, monthTotals, netOwed, remainingDebt, settleBreakdown, totalFunds } from '../lib/finance.js';
+import { budgetStatus, categorySpending, monthTotals, netOwed, settleBreakdown } from '../lib/finance.js';
 import { allRecords, downloadCsv } from '../lib/records.js';
-import { Button, Card, Empty, Field, Heading, Money, MonthPicker, Notice, Page, Person, Progress, Row, Stat } from '../components/ui.jsx';
+import { Button, Card, Empty, Field, Heading, Money, MonthPicker, Notice, Page, Person, Progress, Row, Tile } from '../components/ui.jsx';
 import { ActivityRow } from '../components/shared.jsx';
 import { useDetails } from '../components/forms.jsx';
 
@@ -16,13 +16,18 @@ export function Settle() {
   if (!partner) return <Page title="Settle Up"><Card><Empty title="Waiting for your partner">Shared costs appear here after your partner joins.</Empty></Card></Page>;
   const rows = settleBreakdown(data, userId, partner.user_id);
   const owed = netOwed(data, userId, partner.user_id);
+  const covered = (sign) => rows.filter((r) => r.kind !== 'settlement' && Math.sign(r.amount) === sign).reduce((t, r) => t + Math.abs(r.amount), 0);
   const show = (r) => (r.kind === 'expense' ? details.Expense(data.expenses.find((e) => e.id === r.id)) : r.kind === 'loan' ? details.Payment(data.loan_payments.find((p) => p.id === r.id)) : details.Settlement(data.settlements.find((s) => s.id === r.id)));
   return (
     <Page title="Settle Up" action={<Button onClick={() => open('settle')}>Record settlement</Button>}>
-      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-      <Card><p className="text-muted">{owed === 0 ? 'You are all settled up' : owed > 0 ? `${partner.name} owes you` : `You owe ${partner.name}`}</p><Money cents={Math.abs(owed)} className="text-4xl font-bold" /><p className="mt-3 text-sm text-muted">This counts shared expenses and loan payments one of you made for the other. Savings and joint emergency fund spending do not change it.</p></Card>
-      <Card><Heading>How we got this</Heading>{rows.length ? <><ul>{rows.slice(0, shown).map((r) => <Row key={r.id} onClick={() => show(r)} title={r.label} sub={<><Person id={r.paid_by} /><span>paid {formatPeso(r.total)}</span><span>{formatDate(r.date)}</span></>} right={<Money cents={Math.abs(r.amount)} />} rightSub={r.kind === 'settlement' ? 'settled' : r.amount > 0 ? `${partner.name}'s share` : 'your share'} />)}</ul>{rows.length > shown && <Button variant="secondary" className="w-full" onClick={() => setShown(shown + 50)}>Show more</Button>}</> : <p className="text-muted">No shared costs yet.</p>}</Card>
-      </div>
+      <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Tile label={owed === 0 ? 'You are all settled up' : owed > 0 ? `${partner.name} owes you` : `You owe ${partner.name}`} className="!bg-hero text-white [&_dt]:text-white/80"><Money cents={Math.abs(owed)} /></Tile>
+        <Tile label={`${partner.name}'s share that you paid`}><Money cents={covered(1)} /></Tile>
+        <Tile label={`Your share that ${partner.name} paid`}><Money cents={covered(-1)} /></Tile>
+        <Tile label="Settlements between you"><Money cents={rows.filter((r) => r.kind === 'settlement').reduce((t, r) => t + r.total, 0)} /></Tile>
+      </dl>
+      <Card><Heading>How we got this</Heading>{rows.length ? <><ul>{rows.slice(0, shown).map((r) => <Row key={r.id} onClick={() => show(r)} title={r.label} sub={<><Person id={r.paid_by} /><span>paid {formatPeso(r.total)}</span><span>{formatDate(r.date)}</span></>} right={<Money cents={Math.abs(r.amount)} />} rightSub={r.kind === 'settlement' ? 'settled' : r.amount > 0 ? `${partner.name}'s share` : 'your share'} />)}</ul>{rows.length > shown && <Button variant="secondary" className="w-full" onClick={() => setShown(shown + 50)}>Show more</Button>}</> : <p className="text-muted">No shared costs yet.</p>}
+        <p className="mt-3 border-t border-line pt-3 text-sm text-muted">This counts shared expenses and loan payments one of you made for the other. Savings and joint emergency fund spending do not change it.</p></Card>
     </Page>
   );
 }
@@ -30,11 +35,26 @@ export function Budgets() {
   const { data, today, open } = useApp();
   const [month, setMonth] = useState(monthOf(today));
   const rows = data.budgets.map((b) => ({ b, name: data.categories.find((c) => c.id === b.category_id)?.name, ...budgetStatus(data, b, month) })).sort((x, y) => y.percent - x.percent);
+  const total = (pick) => rows.reduce((t, r) => t + pick(r), 0);
   return (
-    <Page title="Budgets" action={<Button onClick={() => open('budget')}><Plus size={20} aria-hidden />Add budget</Button>}>
+    <Page title="Budgets" action={<Button onClick={() => open('budget', { month })}><Plus size={20} aria-hidden />Add budget</Button>}>
       <div className="w-fit"><MonthPicker month={month} onChange={setMonth} /></div>
-      {rows.length ? <ul className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">{rows.map(({ b, name, spent, percent, level }) => <li key={b.id}><button className="card grid w-full grid-cols-1 gap-3 p-5 text-left hover:bg-sunken" onClick={() => open('budget', { budget: b })}><span className="flex justify-between gap-3 font-semibold"><span>{name}</span><span className={level === 'over' ? 'text-bad' : level === 'warning' ? 'text-warn' : ''}>{percent}%</span></span><Progress label={`${name} budget`} percent={percent} tone={level === 'over' ? 'bg-bad' : level === 'warning' ? 'bg-warn' : 'bg-brand'} /><span className="text-sm text-muted">{formatPeso(spent)} of {formatPeso(b.amount)}. {level === 'over' ? (spent > b.amount ? `Over by ${formatPeso(spent - b.amount)}.` : 'Budget fully used.') : `${formatPeso(b.amount - spent)} left${level === 'warning' ? ', almost used up' : ''}.`}</span></button></li>)}</ul>
-        : <Card><Empty title="No budgets yet" action={<Button onClick={() => open('budget')}>Add budget</Button>}>Set a monthly limit for a category. You will see a warning at 80%.</Empty></Card>}
+      {rows.length ? <>
+        <dl className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+          <Tile label="Total budget"><Money cents={total((r) => r.b.amount)} /></Tile>
+          <Tile label="Set aside"><Money cents={total((r) => r.setAside)} /></Tile>
+          <Tile label="Still to set aside"><Money cents={total((r) => r.toSetAside)} /></Tile>
+          <Tile label="Spent"><Money cents={total((r) => r.spent)} /></Tile>
+        </dl>
+        <ul className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">{rows.map(({ b, name, spent, percent, level, setAside, toSetAside, setAsidePercent }) => (
+          <li key={b.id} className="card flex flex-col gap-4 p-5">
+            <div className="flex items-start justify-between gap-3"><div className="min-w-0"><h2 className="truncate text-lg font-semibold">{name}</h2><p className="text-sm text-muted">{formatPeso(b.amount)} a month</p></div>
+              <button type="button" aria-label={`Edit ${name} budget`} onClick={() => open('budget', { budget: b })} className="-mt-2 -mr-2 grid size-11 shrink-0 place-items-center rounded-xl text-muted hover:bg-sunken"><Pencil size={18} /></button></div>
+            <div className="grid gap-1.5"><p className="flex justify-between gap-3 text-sm"><span>Set aside</span>{toSetAside === 0 ? <span className="flex items-center gap-1 font-semibold text-good"><CircleCheck size={16} aria-hidden />Done</span> : <span className="num">{setAsidePercent}%</span>}</p><Progress label={`${name} set aside`} percent={setAsidePercent} tone="bg-accent" /><p className="text-sm text-muted">{formatPeso(setAside)}{toSetAside > 0 && `, ${formatPeso(toSetAside)} to go`}</p></div>
+            <div className="grid gap-1.5"><p className="flex justify-between gap-3 text-sm"><span>Spent</span><span className={`num ${level === 'over' ? 'font-semibold text-bad' : level === 'warning' ? 'font-semibold text-warn' : ''}`}>{percent}%</span></p><Progress label={`${name} spent`} percent={percent} tone={level === 'over' ? 'bg-bad' : level === 'warning' ? 'bg-warn' : 'bg-brand'} /><p className="text-sm text-muted">{formatPeso(spent)}. {level === 'over' ? (spent > b.amount ? `Over by ${formatPeso(spent - b.amount)}` : 'Budget fully used') : `${formatPeso(b.amount - spent)} left${level === 'warning' ? ', almost used up' : ''}`}</p></div>
+            <div className="mt-auto grid grid-cols-2 gap-2"><Button className="!px-2" onClick={() => open('budgetFund', { budget: b, month })}>Set aside</Button><Button variant="secondary" className="!px-2" onClick={() => open('budgetRecords', { budget: b, month })}>Records ({data.budget_funds.filter((f) => f.budget_id === b.id && f.month === month).length})</Button></div>
+          </li>))}</ul>
+      </> : <Card><Empty title="No budgets yet" action={<Button onClick={() => open('budget', { month })}>Add budget</Button>}>Set a monthly limit for a category, then record the money you set aside for it.</Empty></Card>}
     </Page>
   );
 }
@@ -50,7 +70,6 @@ export function Reports() {
   const rows = inMonth.filter((r) => !kind || r.group === kind || r.kind === kind);
   const borrowed = data.loans.filter((l) => monthOf(l.start_date) === month).reduce((s, l) => s + l.principal, 0);
   const lines = [['Income', 'income'], ['Expenses', 'expenses'], ['Loan payments', 'loanPayments'], ['Put into funds', 'deposits'], ['Taken from funds', 'withdrawals'], ['Money left', 'left']];
-  const funds = data.savings_goals.filter((g) => g.fund_type === 'emergency' && !g.archived);
   const csv = () => downloadCsv(`finhome-${month}`, [['Date', 'Type', 'Category', 'Description', 'Paid by / person', 'Amount (PHP)'], ...rows.map((r) => [r.date, r.kind, r.group, r.label, person(r.person)?.name ?? 'Joint emergency fund', centsToText(r.amount)])]);
   // On phones each label sits above its amounts, so no column is cut off.
   const line = cols.length > 1 ? 'max-sm:grid max-sm:grid-cols-[1.2fr_1fr_1fr] max-sm:gap-x-1.5' : '';
@@ -59,12 +78,11 @@ export function Reports() {
   const Table = ({ caption, body }) => <div className="overflow-x-auto"><table role="table" className="w-full text-[0.9rem] max-sm:text-[0.8rem] max-[23rem]:text-[0.68rem]"><caption className="sr-only">{caption}</caption><thead className="text-sm text-muted"><tr role="row" className={line}><th className={`${th} ${cols.length > 1 ? 'max-sm:sr-only' : ''}`}><span className="sr-only">Item</span></th>{cols.map(([n]) => <th key={n} scope="col" className={th}>{n}</th>)}</tr></thead><tbody>{body}</tbody></table></div>;
   return (
     <Page title="Reports" action={<MonthPicker month={month} onChange={setMonth} />}>
-      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-2">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-2">
       <Card><Heading>Summary</Heading><Table caption="Monthly summary" body={lines.map(([label, key]) => <tr role="row" key={key} className={`${line} border-t border-line ${key === 'left' ? 'font-bold' : 'font-normal'}`}><th role="rowheader" scope="row" className={`${labelStyle} [font-weight:inherit] max-sm:text-sm`}>{label}</th>{totals.map((t, i) => <td role="cell" key={i} className={`${th} num [font-weight:inherit]`}>{formatPeso(t[key])}</td>)}</tr>)} /><p className="mt-2 text-sm text-muted">Funds means your savings goals and emergency funds.</p>
         {borrowed > 0 && <div className="mt-3"><Notice tone="info">You also borrowed {formatPeso(borrowed)} this month. Borrowed money is not counted as income.</Notice></div>}</Card>
       <Card><Heading>Spending by category</Heading>{cats[0].length ? <Table caption="Spending by category" body={cats[0].map((c) => <tr role="row" key={c.id} className={`${line} border-t border-line`}><th role="rowheader" scope="row" className={`${labelStyle} font-normal max-sm:text-sm`}>{c.name}</th>{cats.map((list, i) => <td role="cell" key={i} className={`${th} num`}>{formatPeso(list.find((x) => x.id === c.id)?.amount ?? 0)}</td>)}</tr>)} /> : <p className="text-muted">No expenses this month.</p>}</Card>
       </div>
-      <Card><Heading>Balances today</Heading><dl className="grid grid-cols-2 gap-4 sm:grid-cols-4"><Stat label="Savings"><Money cents={totalFunds(data, 'goal')} /></Stat><Stat label="Emergency funds" sub={funds.map((f) => `${f.ownership === 'joint' ? 'Joint' : person(f.owner_id)?.name}: ${emergencyStatus(data, f, today).months ?? 0} months`).join(', ')}><Money cents={totalFunds(data, 'emergency')} /></Stat><Stat label="Debt left"><Money cents={remainingDebt(data, today)} /></Stat></dl></Card>
       <Card><Heading action={rows.length > 0 && <Button variant="quiet" className="!px-2" onClick={csv}><Download size={18} aria-hidden />CSV</Button>}>All records</Heading>
         <div className="mb-3 grid grid-cols-2 gap-3"><Field label="Person"><select className="field" value={who} onChange={(e) => setWho(e.target.value)}><option value="">Household</option>{members.map((m) => <option key={m.user_id} value={m.user_id}>{m.name} (own share)</option>)}</select></Field>
           <Field label="Show"><select className="field" value={kind} onChange={(e) => setKind(e.target.value)}><option value="">Everything</option>{['Income', 'Expense', 'Loan payment', 'Savings', 'Emergency fund', 'Settlement'].map((k) => <option key={k}>{k}</option>)}</select></Field></div>

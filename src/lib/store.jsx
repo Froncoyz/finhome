@@ -3,9 +3,9 @@ import { friendly, supabase } from './supabase.js';
 import { todayManila } from './dates.js';
 
 const TABLES = {
-  categories: ['name', 'id'], recurring_items: ['id'], savings_goals: ['created_at', 'id'], expenses: ['id'], expense_splits: ['expense_id', 'user_id'],
+  categories: ['sort_order', 'name', 'id'], recurring_items: ['id'], savings_goals: ['created_at', 'id'], expenses: ['id'], expense_splits: ['expense_id', 'user_id'],
   incomes: ['id'], loans: ['created_at', 'id'], loan_shares: ['loan_id', 'user_id'], loan_schedule: ['loan_id', 'seq'], loan_payments: ['id'],
-  savings_transactions: ['id'], settlements: ['id'], budgets: ['id'],
+  savings_transactions: ['id'], settlements: ['id'], budgets: ['id'], budget_funds: ['id'],
 };
 const Context = createContext(null);
 export const useApp = () => useContext(Context);
@@ -102,7 +102,7 @@ export function AppProvider({ children }) {
 
   useEffect(() => {
     if (!toast) return undefined;
-    const timer = setTimeout(() => setToast(null), 3500);
+    const timer = setTimeout(() => setToast(null), toast.ok ? 2600 : 5000);
     return () => clearTimeout(timer);
   }, [toast]);
 
@@ -113,7 +113,11 @@ export function AppProvider({ children }) {
       ...state, status: userId && state.userId && state.userId !== userId ? 'loading' : state.status,
       session, userId, recovery, setRecovery, online, today, toast, me, partner, form, refresh,
       person: (id) => state.members?.find((m) => m.user_id === id),
-      notify: setToast,
+      // An emergency fund is called "My emergency fund" only by its owner.
+      fundName: (fund) => (fund.fund_type !== 'emergency' || fund.ownership === 'joint' || fund.owner_id === userId ? fund.name
+        : `${state.members?.find((m) => m.user_id === fund.owner_id)?.name ?? 'Partner'}'s emergency fund`),
+      notify: (text, ok = false) => setToast({ text, ok, key: Date.now() }),
+      dismiss: () => setToast(null),
       open: (name, props = {}) => setForm({ name, props, key: Date.now() }),
       close: () => setForm(null),
       // Saves something, reloads the data, then shows a message. Throws a readable error for forms.
@@ -121,7 +125,7 @@ export function AppProvider({ children }) {
         let result;
         try { result = await query(job); } catch (error) { throw new Error(friendly(error)); }
         await refresh();
-        if (message) setToast(message);
+        if (message) setToast({ text: message, ok: true, key: Date.now() });
         return result;
       },
     };

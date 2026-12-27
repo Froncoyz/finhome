@@ -3,13 +3,13 @@ import { Trash2 } from 'lucide-react';
 import { supabase } from '../lib/supabase.js';
 import { useApp } from '../lib/store.jsx';
 import { centsToText, formatPeso, parsePesos, splitAmount } from '../lib/money.js';
-import { formatDate } from '../lib/dates.js';
-import { FREQUENCIES, emergencyStatus, fundBalance, generateSchedule, loanStatus, netOwed } from '../lib/finance.js';
-import { Button, Field, Form, Money, MoneyInput, Notice, Person, Segmented, Sheet } from './ui.jsx';
+import { addMonthsToMonth, formatDate, formatMonth, monthOf } from '../lib/dates.js';
+import { FREQUENCIES, budgetStatus, emergencyStatus, fundBalance, generateSchedule, loanStatus, netOwed } from '../lib/finance.js';
+import { Button, Field, Form, Money, MoneyInput, Notice, Person, Row, Segmented, Sheet } from './ui.jsx';
 
 export const REASONS = ['Medical', 'Job/Income Loss', 'Urgent Repair', 'Family Emergency', 'Others'];
 export const SOURCES = ['Salary', 'Freelance', 'Business', 'Others'];
-const KEPT_IN = ['Cash', 'Bank', 'E-wallet', 'Others'];
+export const KEPT_IN = ['E-wallet', 'Debit card', 'Bank', 'Cash', 'Others'];
 
 function useFields(initial) {
   const [v, setV] = useState(initial);
@@ -113,7 +113,7 @@ function ExpenseForm({ expense, bill, index, fundId }) {
       await act(supabase.rpc('save_expense', { p: {
         id: expense?.id, amount: cents, date: v.date, description: v.description, category_id: v.category_id, type: v.type, paid_by: paidBy, fund_id: fund?.id ?? null,
         reason: fund ? v.reason : null, split_method: v.type === 'personal' ? 'equal' : v.method, splits: shares, receipt_path: path, recurring_item_id: bill?.id ?? null, recurring_index: index ?? null,
-      } }), bill ? 'Bill marked paid' : 'Expense saved');
+      } }), bill ? 'Bill marked paid' : expense ? 'Expense updated' : 'Expense added');
     } catch (error) { if (file) removeReceipt(path); throw error; }
     if (expense?.receipt_path && expense.receipt_path !== path) removeReceipt(expense.receipt_path);
     close();
@@ -155,8 +155,8 @@ function IncomeForm({ income, item }) {
   const [v, set] = useFields({ amount: centsToText(income?.amount ?? item?.amount), date: income?.date ?? today, source: income?.source ?? item?.source ?? 'Salary', notes: income?.notes ?? item?.name ?? '' });
   const save = async () => {
     const row = { amount: money(v.amount), date: v.date, source: v.source, notes: v.notes.trim() || null };
-    if (item) await act(supabase.rpc('confirm_recurring_income', { p_id: item.id, p_index: item.next_index, p_amount: row.amount, p_date: row.date }), 'Income recorded');
-    else if (income) await act(supabase.from('incomes').update(row).eq('id', income.id), 'Income saved');
+    if (item) await act(supabase.rpc('confirm_recurring_income', { p_id: item.id, p_index: item.next_index, p_amount: row.amount, p_date: row.date }), 'Income received');
+    else if (income) await act(supabase.from('incomes').update(row).eq('id', income.id), 'Income updated');
     else await act(supabase.from('incomes').insert({ ...row, household_id: household.id, owner_id: userId }), 'Income added');
     close();
   };
@@ -182,7 +182,7 @@ function RecurringForm({ item, kind = item?.kind ?? 'bill' }) {
     const row = { name: v.name.trim(), amount: money(v.amount), type: v.type, owner_id: v.type === 'personal' ? userId : null, category_id: isBill ? v.category_id : null,
       source: isBill ? null : v.source, frequency: v.frequency, anchor_date: v.anchor_date, slot1_bp: percentBp(v.percent) };
     if (item && (item.frequency !== v.frequency || item.anchor_date !== v.anchor_date)) row.next_index = 0; // new schedule starts from its first date
-    if (item) await act(supabase.from('recurring_items').update(row).eq('id', item.id), 'Saved');
+    if (item) await act(supabase.from('recurring_items').update(row).eq('id', item.id), isBill ? 'Bill updated' : 'Recurring income updated');
     else await act(supabase.from('recurring_items').insert({ ...row, kind, household_id: household.id }), isBill ? 'Bill added' : 'Recurring income added');
     close();
   };
@@ -209,7 +209,7 @@ function RecurringForm({ item, kind = item?.kind ?? 'bill' }) {
 }
 
 function LoanForm({ loan }) {
-  const { data, members, userId, today, act, close } = useApp();
+  const { data, members, today, act, close } = useApp();
   const both = members.length === 2;
   const rows0 = loan ? data.loan_schedule.filter((s) => s.loan_id === loan.id).map((s) => ({ due_date: s.due_date, amount: centsToText(s.amount) })) : null;
   const bp0 = loan?.ownership === 'joint' ? data.loan_shares.find((s) => s.loan_id === loan.id && s.user_id === members[0].user_id)?.bp : 5000;
@@ -235,7 +235,7 @@ function LoanForm({ loan }) {
     if (schedule.some((s) => !s.due_date)) throw new Error('Every payment needs a due date.');
     const bp = v.ownership === 'joint' ? percentBp(v.percent) : 0;
     await act(supabase.rpc('save_loan', { p: { id: loan?.id, ...t, ownership: v.ownership, lender: v.lender, purpose: v.purpose, start_date: v.start_date, notes: v.notes, schedule,
-      shares: v.ownership === 'joint' ? [{ user_id: members[0].user_id, bp }, { user_id: members[1].user_id, bp: 10000 - bp }] : [] } }), 'Loan saved');
+      shares: v.ownership === 'joint' ? [{ user_id: members[0].user_id, bp }, { user_id: members[1].user_id, bp: 10000 - bp }] : [] } }), loan ? 'Loan updated' : 'Loan added');
     close();
   };
   return (
@@ -285,7 +285,7 @@ function PaymentForm({ loanId, payment }) {
   const s = loanStatus(data, loan, today);
   const theirs = loan.ownership === 'individual' && loan.owner_id !== userId;
   const save = async () => {
-    await act(supabase.rpc('save_loan_payment', { p: { id: payment?.id, loan_id: v.loan_id, amount: money(v.amount), date: v.date, paid_by: theirs ? userId : v.paid_by, notes: v.notes } }), 'Payment saved');
+    await act(supabase.rpc('save_loan_payment', { p: { id: payment?.id, loan_id: v.loan_id, amount: money(v.amount), date: v.date, paid_by: theirs ? userId : v.paid_by, notes: v.notes } }), payment ? 'Payment updated' : 'Payment added');
     close();
   };
   return (
@@ -305,8 +305,9 @@ function PaymentForm({ loanId, payment }) {
 function FundForm({ fund, type = fund?.fund_type ?? 'goal', ownership }) {
   const { data, household, members, userId, today, act, close } = useApp();
   const emergency = type === 'emergency';
+  const account = type === 'account'; // money you already have in GCash, a debit card or a bank
   const both = members.length === 2;
-  const [v, set] = useFields({ name: fund?.name ?? '', purpose: fund?.purpose ?? '', ownership: fund?.ownership ?? ownership ?? (both ? 'joint' : 'individual'), kept_in: fund?.kept_in ?? 'Bank', starting_balance: centsToText(fund?.starting_balance),
+  const [v, set] = useFields({ name: fund?.name ?? '', purpose: fund?.purpose ?? '', ownership: fund?.ownership ?? ownership ?? (both && !account ? 'joint' : 'individual'), kept_in: fund?.kept_in ?? (account ? 'E-wallet' : 'Bank'), starting_balance: centsToText(fund?.starting_balance),
     target_mode: fund?.target_mode ?? (emergency ? 'months' : 'fixed'), target_amount: centsToText(fund?.target_amount), target_months: String(fund?.target_months ?? 3), essential_estimate: centsToText(fund?.essential_estimate),
     target_date: fund?.target_date ?? '', refill_amount: centsToText(fund?.refill_amount), notes: fund?.notes ?? '' });
   const auto = emergency ? emergencyStatus(data, { id: 'new', starting_balance: 0, target_mode: 'months', target_months: 1, essential_estimate: null, owner_id: v.ownership === 'individual' ? userId : null }, today).auto : null;
@@ -318,28 +319,29 @@ function FundForm({ fund, type = fund?.fund_type ?? 'goal', ownership }) {
     const row = { name: emergency ? (v.ownership === 'joint' ? 'Joint emergency fund' : 'My emergency fund') : v.name.trim(), purpose: v.purpose.trim() || null, kept_in: v.kept_in, starting_balance: money(v.starting_balance || '0', 'starting balance', { zero: true }),
       target_mode: v.target_mode, target_amount, target_months: months ? Number(v.target_months) : null, essential_estimate: estimate, target_date: v.target_date || null,
       refill_amount: emergency ? money(v.refill_amount, 'refill amount', { optional: true }) : null, notes: v.notes.trim() || null };
-    if (fund) await act(supabase.from('savings_goals').update(row).eq('id', fund.id), 'Saved');
-    else await act(supabase.from('savings_goals').insert({ ...row, fund_type: type, household_id: household.id, ownership: v.ownership, owner_id: v.ownership === 'individual' ? userId : null }), emergency ? 'Emergency fund created' : 'Savings goal created');
+    if (fund) await act(supabase.from('savings_goals').update(row).eq('id', fund.id), account ? 'Account updated' : emergency ? 'Emergency fund updated' : 'Savings goal updated');
+    else await act(supabase.from('savings_goals').insert({ ...row, fund_type: type, household_id: household.id, ownership: v.ownership, owner_id: v.ownership === 'individual' ? userId : null }), account ? 'Savings account added' : emergency ? 'Emergency fund added' : 'Savings goal added');
     close();
   };
   return (
-    <Sheet title={`${fund ? 'Edit' : 'Create'} ${emergency ? 'emergency fund' : 'savings goal'}`}>
+    <Sheet title={`${fund ? 'Edit' : 'Add'} ${account ? 'savings account' : emergency ? 'emergency fund' : 'savings goal'}`}>
       <Form onSubmit={save}>
-        {!emergency && <><Field label="Name"><input className="field" required maxLength={80} placeholder="House down payment" value={v.name} onChange={set('name')} /></Field>
-          <Field label="Purpose (optional)"><input className="field" maxLength={120} value={v.purpose} onChange={set('purpose')} /></Field></>}
-        {!fund && !ownership && both && <Segmented label="Ownership" value={v.ownership} onChange={set('ownership')} options={[['joint', 'Joint'], ['individual', 'Just mine']]} />}
-        <div className="grid grid-cols-2 gap-3">
+        {account && <div className="grid grid-cols-1 gap-1.5"><span className="text-sm font-medium">Where is the money?</span><Segmented label="Where is the money?" value={v.kept_in} onChange={set('kept_in')} options={(v.kept_in === 'Others' ? KEPT_IN : KEPT_IN.slice(0, 4)).map((k) => [k, k])} /></div>}
+        {!emergency && <><Field label={account ? 'Account name' : 'Name'}><input className="field" required maxLength={80} placeholder={account ? ({ 'E-wallet': 'GCash or Maya', 'Debit card': 'BDO debit card', Bank: 'LandBank savings', Cash: 'Cash at home' }[v.kept_in] ?? 'Name') : 'House down payment'} value={v.name} onChange={set('name')} /></Field>
+          {!account && <Field label="Purpose (optional)"><input className="field" maxLength={120} value={v.purpose} onChange={set('purpose')} /></Field>}</>}
+        {!fund && !ownership && both && <Segmented label="Ownership" value={v.ownership} onChange={set('ownership')} options={account ? [['individual', 'Just mine'], ['joint', 'Joint']] : [['joint', 'Joint'], ['individual', 'Just mine']]} />}
+        {account ? <Field label={fund ? 'Starting balance' : 'Balance now'} hint="This is money you already have, so it does not change this month's totals."><MoneyInput big={!fund} value={v.starting_balance} onChange={set('starting_balance')} /></Field> : <div className="grid grid-cols-2 gap-3">
           <Field label="Kept in"><Select value={v.kept_in} onChange={set('kept_in')} items={KEPT_IN} /></Field>
           <Field label="Starting balance"><MoneyInput value={v.starting_balance} onChange={set('starting_balance')} /></Field>
-        </div>
+        </div>}
         {emergency && <Segmented label="Target type" value={v.target_mode} onChange={set('target_mode')} options={[['months', 'Months of costs'], ['fixed', 'Fixed amount']]} />}
         {months && <Field label="Months to cover"><Select value={v.target_months} onChange={set('target_months')} items={Array.from({ length: 12 }, (_, i) => [String(i + 1), `${i + 1} month${i ? 's' : ''}`])} /></Field>}
         {emergency && <Field label="Essential monthly cost (optional)" hint={auto.expenses + auto.loans > 0 ? `Leave blank to use ${formatPeso(auto.expenses + auto.loans)} from your records.` : 'Enter an estimate for now: food, rent, bills, transport and loans.'}><MoneyInput value={v.essential_estimate} onChange={set('essential_estimate')} /></Field>}
-        <div className="grid grid-cols-2 gap-3">
+        {!account && <div className="grid grid-cols-2 gap-3">
           {!months && <Field label={emergency ? 'Target' : 'Target (optional)'}><MoneyInput value={v.target_amount} onChange={set('target_amount')} /></Field>}
           <Field label="Target date (optional)"><input type="date" className="field" value={v.target_date} onChange={set('target_date')} /></Field>
           {emergency && <Field label="Monthly refill (optional)"><MoneyInput value={v.refill_amount} onChange={set('refill_amount')} /></Field>}
-        </div>
+        </div>}
         <Notes value={v.notes} onChange={set('notes')} />
         <p className="text-sm text-muted">Do not write account numbers, PINs or passwords here.</p>
       </Form>
@@ -351,20 +353,20 @@ function FundTxForm({ goalId, type = 'goal', kind = 'deposit', tx }) {
   const { data, userId, today, act, close, open } = useApp();
   const people = usePeople();
   const emergency = type === 'emergency';
-  const funds = data.savings_goals.filter((g) => g.fund_type === type && !g.archived && (g.ownership === 'joint' || g.owner_id === userId));
+  const funds = data.savings_goals.filter((g) => (g.fund_type === 'emergency') === emergency && !g.archived && (g.ownership === 'joint' || g.owner_id === userId));
   const [v, set] = useFields({ goal_id: goalId ?? funds[0]?.id, kind: tx?.kind ?? kind, amount: centsToText(tx?.amount ?? (emergency && kind === 'deposit' ? funds.find((f) => f.id === (goalId ?? funds[0]?.id))?.refill_amount : null)), date: tx?.date ?? today, user_id: tx?.user_id ?? userId, reason: tx?.reason ?? 'Medical', notes: tx?.notes ?? '', sure: false });
   const fund = funds.find((f) => f.id === v.goal_id);
-  if (!fund) return <Sheet title={emergency ? 'Emergency fund' : 'Savings'}><p className="mb-4 text-muted">{emergency ? 'Create an emergency fund first.' : 'Create a savings goal first.'}</p><Button className="w-full" onClick={() => open('fund', { type })}>{emergency ? 'Create emergency fund' : 'Create savings goal'}</Button></Sheet>;
+  if (!fund) return <Sheet title={emergency ? 'Emergency fund' : 'Savings'}><p className="mb-4 text-muted">{emergency ? 'Create an emergency fund first.' : 'Add a savings account or goal first.'}</p><Button className="w-full" onClick={() => open('fund', { type: emergency ? type : 'account' })}>{emergency ? 'Create emergency fund' : 'Add savings account'}</Button>{!emergency && <Button variant="secondary" className="mt-3 w-full" onClick={() => open('fund', { type: 'goal' })}>Add savings goal</Button>}</Sheet>;
   const using = emergency && v.kind === 'withdrawal';
   const undo = tx ? (tx.kind === 'withdrawal' ? tx.amount : -tx.amount) : 0;
   const save = async () => {
-    await act(supabase.rpc('save_fund_transaction', { p: { id: tx?.id, goal_id: v.goal_id, kind: v.kind, amount: money(v.amount), date: v.date, user_id: v.user_id, reason: using ? v.reason : null, notes: v.notes } }), 'Saved');
+    await act(supabase.rpc('save_fund_transaction', { p: { id: tx?.id, goal_id: v.goal_id, kind: v.kind, amount: money(v.amount), date: v.date, user_id: v.user_id, reason: using ? v.reason : null, notes: v.notes } }), tx ? 'Transaction updated' : { deposit: 'Deposit added', withdrawal: 'Withdrawal recorded', interest: 'Interest added' }[v.kind]);
     close();
   };
   return (
     <Sheet title={tx ? 'Edit transaction' : using ? 'Withdraw emergency cash' : emergency ? 'Emergency fund' : 'Savings'}>
       <Form onSubmit={save} disabled={using && !v.sure}>
-        {!goalId && !tx && <Field label={emergency ? 'Fund' : 'Savings goal'}><Select value={v.goal_id} onChange={set('goal_id')} items={funds.map((f) => [f.id, f.name])} /></Field>}
+        {!goalId && !tx && <Field label={emergency ? 'Fund' : 'Savings'}><Select value={v.goal_id} onChange={set('goal_id')} items={funds.map((f) => [f.id, emergency ? f.name : `${f.name} (${f.kept_in})`])} /></Field>}
         {!(using && !tx) && <Segmented label="Transaction" value={v.kind} onChange={set('kind')} options={[['deposit', 'Deposit'], ...(emergency && !tx ? [] : [['withdrawal', 'Withdraw']]), ['interest', 'Interest']]} />}
         <Field label="Amount" hint={using ? undefined : `Balance: ${formatPeso(fundBalance(data, fund))}`}><MoneyInput big autoFocus value={v.amount} onChange={set('amount')} /></Field>
         <DateField value={v.date} onChange={set('date')} />
@@ -397,7 +399,7 @@ function SettleForm({ settlement }) {
   const [v, set] = useFields({ from: settlement?.from_user ?? (owed >= 0 ? partner.user_id : userId), amount: centsToText(settlement?.amount ?? (owed ? Math.abs(owed) : null)), date: settlement?.date ?? today, notes: settlement?.notes ?? '' });
   const save = async () => {
     const row = { from_user: v.from, to_user: members.find((m) => m.user_id !== v.from).user_id, amount: money(v.amount), date: v.date, notes: v.notes.trim() || null };
-    await act(settlement ? supabase.from('settlements').update(row).eq('id', settlement.id) : supabase.from('settlements').insert({ ...row, household_id: household.id }), 'Settlement saved');
+    await act(settlement ? supabase.from('settlements').update(row).eq('id', settlement.id) : supabase.from('settlements').insert({ ...row, household_id: household.id }), settlement ? 'Settlement updated' : 'Settlement added');
     close();
   };
   return (
@@ -412,14 +414,21 @@ function SettleForm({ settlement }) {
   );
 }
 
-function BudgetForm({ budget }) {
-  const { data, household, act, close } = useApp();
+function BudgetForm({ budget, month }) {
+  const { data, household, userId, today, act, close } = useApp();
   const free = data.categories.filter((c) => c.id === budget?.category_id || (!c.archived && !data.budgets.some((b) => b.category_id === c.id)));
-  const [v, set] = useFields({ category_id: budget?.category_id ?? free[0]?.id, amount: centsToText(budget?.amount) });
+  const [v, set] = useFields({ category_id: budget?.category_id ?? free[0]?.id, amount: centsToText(budget?.amount), aside: '' });
+  const [asking, setAsking] = useState(false);
   if (!free.length) return <Sheet title="Add budget"><p>Every category already has a budget.</p></Sheet>;
   const save = async () => {
     const amount = money(v.amount);
-    await act(budget ? supabase.from('budgets').update({ amount }).eq('id', budget.id) : supabase.from('budgets').insert({ household_id: household.id, category_id: v.category_id, amount }), 'Budget saved');
+    if (budget) await act(supabase.from('budgets').update({ amount }).eq('id', budget.id), 'Budget updated');
+    else {
+      const aside = money(v.aside, 'set-aside amount', { optional: true, zero: true });
+      const row = await act(supabase.from('budgets').insert({ household_id: household.id, category_id: v.category_id, amount }).select().single(), aside ? null : 'Budget added');
+      close();
+      if (aside) await act(supabase.from('budget_funds').insert({ household_id: household.id, budget_id: row.id, month: month ?? monthOf(today), amount: aside, date: today, user_id: userId }), `Budget added, ${formatPeso(aside)} set aside`);
+    }
     close();
   };
   return (
@@ -427,8 +436,54 @@ function BudgetForm({ budget }) {
       <Form onSubmit={save}>
         <Field label="Category"><Select disabled={Boolean(budget)} value={v.category_id} onChange={set('category_id')} items={free.map((c) => [c.id, c.name])} /></Field>
         <Field label="Monthly budget"><MoneyInput big autoFocus value={v.amount} onChange={set('amount')} /></Field>
+        {!budget && <Field label={`Already set aside for ${formatMonth(month ?? monthOf(today))} (optional)`} hint="Money you already separated for this budget. You can add more later."><MoneyInput value={v.aside} onChange={set('aside')} /></Field>}
       </Form>
-      {budget && <Button variant="danger" className="mt-3 w-full" onClick={async () => { await act(supabase.from('budgets').delete().eq('id', budget.id), 'Budget removed'); close(); }}>Remove budget</Button>}
+      {budget && (asking ? <div className="mt-3 grid gap-3"><Notice tone="bad">Remove this budget and its set-aside records? Your expenses will stay.</Notice><Button variant="danger" onClick={async () => { await act(supabase.from('budgets').delete().eq('id', budget.id), 'Budget removed'); close(); }}>Yes, remove it</Button></div>
+        : <Button variant="danger" className="mt-3 w-full" onClick={() => setAsking(true)}>Remove budget</Button>)}
+    </Sheet>
+  );
+}
+
+// Records that money was separated for one budget. It is not spending, so totals do not change.
+function BudgetFundForm({ budget, fund, month: startMonth }) {
+  const { data, household, userId, today, act, close } = useApp();
+  const people = usePeople();
+  const b = budget ?? data.budgets.find((x) => x.id === fund.budget_id);
+  const now = monthOf(today);
+  const first = fund?.month ?? startMonth ?? now;
+  const left = budgetStatus(data, b, first).toSetAside;
+  const [v, set] = useFields({ month: first, amount: centsToText(fund?.amount ?? (left || null)), date: fund?.date ?? today, user_id: fund?.user_id ?? userId, notes: fund?.notes ?? '' });
+  const s = budgetStatus(data, b, v.month);
+  const months = [...new Set([first, now, addMonthsToMonth(now, 1), addMonthsToMonth(now, 2)])].sort();
+  const save = async () => {
+    const row = { month: v.month, amount: money(v.amount), date: v.date, user_id: v.user_id, notes: v.notes.trim() || null };
+    await act(fund ? supabase.from('budget_funds').update(row).eq('id', fund.id) : supabase.from('budget_funds').insert({ ...row, household_id: household.id, budget_id: b.id }), fund ? 'Set-aside money updated' : 'Money set aside');
+    close();
+  };
+  return (
+    <Sheet title={fund ? 'Edit set-aside money' : `Set aside for ${data.categories.find((c) => c.id === b.category_id)?.name}`}>
+      <Form onSubmit={save} submit={fund ? 'Save' : 'Done, record it'}>
+        <Field label="Amount" hint={`${formatPeso(s.setAside)} of ${formatPeso(b.amount)} is set aside for ${formatMonth(v.month)}.`}><MoneyInput big autoFocus value={v.amount} onChange={set('amount')} /></Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="For the month of"><Select value={v.month} onChange={set('month')} items={months.map((m) => [m, formatMonth(m)])} /></Field>
+          <DateField value={v.date} onChange={set('date')} />
+        </div>
+        {people.length > 1 && <Field label="Set aside by"><Select value={v.user_id} onChange={set('user_id')} items={people} /></Field>}
+        <Notes value={v.notes} onChange={set('notes')} />
+        <p className="text-sm text-muted">This only records that you separated the money. Add an expense when you spend it.</p>
+      </Form>
+    </Sheet>
+  );
+}
+function BudgetRecords({ budget, month }) {
+  const { data, open } = useApp();
+  const details = useDetails();
+  const rows = data.budget_funds.filter((f) => f.budget_id === budget.id && f.month === month).sort((x, y) => y.date.localeCompare(x.date) || y.created_at.localeCompare(x.created_at));
+  return (
+    <Sheet title={`${data.categories.find((c) => c.id === budget.category_id)?.name}: set aside`}>
+      <p className="mb-2 text-muted">{formatMonth(month)}</p>
+      {rows.length ? <ul>{rows.map((f) => <Row key={f.id} onClick={() => details.SetAside(f)} title={f.notes || 'Money set aside'} sub={<><Person id={f.user_id} /><span>{formatDate(f.date)}</span></>} right={<Money cents={f.amount} />} />)}</ul> : <p className="text-muted">Nothing set aside yet.</p>}
+      <Button className="mt-4 w-full" onClick={() => open('budgetFund', { budget, month })}>Set aside money</Button>
     </Sheet>
   );
 }
@@ -439,7 +494,7 @@ function CategoryForm({ category }) {
   const check = (key, text) => <label className="flex min-h-11 items-center gap-3"><input type="checkbox" className="size-5 accent-brand" checked={v[key]} onChange={(e) => set(key)(e.target.checked)} />{text}</label>;
   const save = async () => {
     const row = { name: v.name.trim(), essential: v.essential, archived: v.archived };
-    await act(category ? supabase.from('categories').update(row).eq('id', category.id) : supabase.from('categories').insert({ ...row, household_id: household.id }), 'Category saved');
+    await act(category ? supabase.from('categories').update(row).eq('id', category.id) : supabase.from('categories').insert({ ...row, household_id: household.id }), category ? 'Category updated' : 'Category added');
     close();
   };
   return (
@@ -487,7 +542,7 @@ function Detail({ title, amount, lines = [], record, edit, remove, receipt, note
 }
 
 export function useDetails() {
-  const { data, open, userId, person } = useApp();
+  const { data, open, userId, person, fundName } = useApp();
   const mine = (o) => (o.ownership ?? o.type) !== 'individual' && (o.ownership ?? o.type) !== 'personal' ? true : o.owner_id === userId;
   return {
     mine,
@@ -497,7 +552,7 @@ export function useDetails() {
       const reason = data.savings_transactions.find((t) => t.expense_id === e.id)?.reason;
       const cat = data.categories.find((c) => c.id === e.category_id)?.name;
       open('detail', { title: e.description || cat, amount: e.amount, record: e, receipt: e.receipt_path,
-        lines: [['Date', formatDate(e.date)], ['Category', cat], ['Type', e.type === 'shared' ? 'Shared' : 'Personal'], ['Paid by', fund ? fund.name : <Person id={e.paid_by} />], ['Reason', reason],
+        lines: [['Date', formatDate(e.date)], ['Category', cat], ['Type', e.type === 'shared' ? 'Shared' : 'Personal'], ['Paid by', fund ? fundName(fund) : <Person id={e.paid_by} />], ['Reason', reason],
           ...(e.type === 'shared' ? data.expense_splits.filter((s) => s.expense_id === e.id).map((s) => [`${person(s.user_id)?.name}'s share`, <Money cents={s.amount} />]) : [])],
         edit: ok && ['expense', { expense: e }], remove: ok && { job: () => supabase.rpc('delete_expense', { p_id: e.id }), after: () => removeReceipt(e.receipt_path), warning: fund ? 'Delete this expense? The money goes back to the emergency fund.' : undefined } });
     },
@@ -517,12 +572,17 @@ export function useDetails() {
       const linked = data.expenses.find((e) => e.id === t.expense_id);
       if (linked) return this.Expense(linked);
       const ok = mine(fund) && !fund.archived;
-      return open('detail', { title: { deposit: 'Deposit', withdrawal: 'Withdrawal', interest: 'Interest earned' }[t.kind], amount: t.amount, record: t, lines: [['Fund', fund.name], ['Date', formatDate(t.date)], ['Person', <Person id={t.user_id} />], ['Reason', t.reason], ['Notes', t.notes]],
+      return open('detail', { title: { deposit: 'Deposit', withdrawal: 'Withdrawal', interest: 'Interest earned' }[t.kind], amount: t.amount, record: t, lines: [['Fund', fundName(fund)], ['Date', formatDate(t.date)], ['Person', <Person id={t.user_id} />], ['Reason', t.reason], ['Notes', t.notes]],
         note: fund.archived ? 'This fund is archived.' : null, edit: ok && ['fundTx', { tx: t, goalId: fund.id, type: fund.fund_type }], remove: ok && { job: () => supabase.rpc('delete_fund_transaction', { p_id: t.id }) } });
     },
     Settlement(s) {
       open('detail', { title: 'Settlement', amount: s.amount, record: s, lines: [['From', <Person id={s.from_user} />], ['To', <Person id={s.to_user} />], ['Date', formatDate(s.date)], ['Notes', s.notes]],
         edit: ['settle', { settlement: s }], remove: { job: () => supabase.from('settlements').delete().eq('id', s.id) } });
+    },
+    SetAside(f) {
+      const budget = data.budgets.find((b) => b.id === f.budget_id);
+      open('detail', { title: 'Money set aside', amount: f.amount, record: f, lines: [['Budget', data.categories.find((c) => c.id === budget?.category_id)?.name], ['For', formatMonth(f.month)], ['Date', formatDate(f.date)], ['Set aside by', <Person id={f.user_id} />], ['Notes', f.notes]],
+        edit: ['budgetFund', { fund: f }], remove: { job: () => supabase.from('budget_funds').delete().eq('id', f.id) } });
     },
     Any(row) {
       if (row.kind === 'Income') this.Income(row.record);
@@ -540,7 +600,7 @@ function AddMenu() {
   return <Sheet title="What do you want to add?"><div className="grid gap-2">{items.map(([label, name, props]) => <Button key={label} variant="secondary" className="min-h-14 !justify-start" onClick={() => open(name, props)}>{label}</Button>)}</div></Sheet>;
 }
 
-const FORMS = { add: AddMenu, expense: ExpenseForm, income: IncomeForm, recurring: RecurringForm, loan: LoanForm, payment: PaymentForm, fund: FundForm, fundTx: FundTxForm, useEmergency: UseEmergency, settle: SettleForm, budget: BudgetForm, category: CategoryForm, detail: Detail };
+const FORMS = { add: AddMenu, expense: ExpenseForm, income: IncomeForm, recurring: RecurringForm, loan: LoanForm, payment: PaymentForm, fund: FundForm, fundTx: FundTxForm, useEmergency: UseEmergency, settle: SettleForm, budget: BudgetForm, budgetFund: BudgetFundForm, budgetRecords: BudgetRecords, category: CategoryForm, detail: Detail };
 export function FormHost() {
   const { form } = useApp();
   if (!form) return null;

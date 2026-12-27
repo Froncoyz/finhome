@@ -94,22 +94,32 @@ export function Row({ title, sub, right, rightSub, onClick }) {
   const style = 'flex min-h-16 items-center gap-3 py-3 text-left';
   return <li className="border-t border-line first:border-0">{onClick ? <button onClick={onClick} className={cx(style, '-mx-2 w-[calc(100%+1rem)] rounded-xl px-2 hover:bg-sunken')}>{body}</button> : <div className={style}>{body}</div>}</li>;
 }
+// One figure in its own card. Used in rows so every column lines up.
+export const Tile = ({ label, children, sub, className }) => <div className={cx('card flex min-w-0 flex-col p-4', className)}><dt className="text-sm text-muted">{label}</dt><dd className="mt-1 truncate text-lg font-semibold">{children}</dd>{sub && <dd className="mt-auto pt-1 text-sm text-muted">{sub}</dd>}</div>;
 export const Stat = ({ label, children, sub }) => <div><dt className="text-sm text-muted">{label}</dt><dd className="mt-0.5 text-lg font-semibold">{children}</dd>{sub && <dd className="text-sm text-muted">{sub}</dd>}</div>;
 
 export function Sheet({ title, children }) {
   const { close } = useApp();
   const ref = useRef(null);
   useEffect(() => { ref.current.showModal(); document.body.style.overflow = 'hidden'; return () => { document.body.style.overflow = ''; }; }, []);
+  // Click or tap outside the form to close it. Both press and release must be outside,
+  // so selecting text and letting go outside does not close it by accident.
+  const pressed = useRef(false);
+  const outside = (e) => {
+    const r = ref.current.getBoundingClientRect();
+    return e.target === ref.current && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+  };
   return (
     <dialog ref={ref} aria-label={title} onCancel={(e) => { e.preventDefault(); close(); }}
-      className="fixed inset-x-0 top-auto bottom-0 m-0 max-h-[92dvh] w-full max-w-none overflow-y-auto rounded-t-3xl bg-surface p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:inset-0 sm:m-auto sm:h-fit sm:max-w-lg sm:rounded-3xl">
-      <div className="mb-4 flex items-center justify-between"><h2 className="text-xl font-bold">{title}</h2><button aria-label="Close" onClick={close} className="grid size-11 place-items-center rounded-full hover:bg-sunken"><X /></button></div>
+      onPointerDown={(e) => { pressed.current = outside(e); }} onClick={(e) => { if (pressed.current && outside(e)) close(); }}
+      className="fixed inset-x-0 top-auto bottom-0 m-0 max-h-[88dvh] w-full max-w-none overflow-y-auto rounded-t-3xl bg-surface p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:inset-0 sm:m-auto sm:h-fit sm:max-w-lg sm:rounded-3xl">
+      <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 flex items-center justify-between gap-3 bg-surface px-5 py-3"><h2 className="text-xl font-bold">{title}</h2><button aria-label="Close" onClick={close} className="grid size-11 place-items-center rounded-full hover:bg-sunken"><X /></button></div>
       {children}
     </dialog>
   );
 }
 // A form that shows its own errors and blocks double taps while saving.
-export function Form({ onSubmit, submit = 'Save', danger, children, disabled }) {
+export function Form({ onSubmit, submit = 'Save', danger, children, disabled, fill }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const send = async (e) => {
@@ -119,7 +129,7 @@ export function Form({ onSubmit, submit = 'Save', danger, children, disabled }) 
     try { await onSubmit(); } catch (err) { setError(err.message); } finally { setBusy(false); }
   };
   return (
-    <form onSubmit={send} className="grid grid-cols-1 gap-4">
+    <form onSubmit={send} className={fill ? 'flex flex-1 flex-col gap-4 [&>button:last-child]:mt-auto' : 'grid grid-cols-1 gap-4'}>
       {children}
       {error && <Notice tone="bad">{error}</Notice>}
       <Button type="submit" variant={danger ? 'danger' : 'primary'} disabled={busy || disabled} className="min-h-12 w-full">{busy ? 'Saving…' : submit}</Button>

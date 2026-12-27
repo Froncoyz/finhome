@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Plus } from 'lucide-react';
+import { ArrowLeft, Banknote, CreditCard, Landmark, PiggyBank, Plus, Smartphone, Target, Wallet } from 'lucide-react';
 import { supabase } from '../lib/supabase.js';
 import { useApp } from '../lib/store.jsx';
 import { formatPeso } from '../lib/money.js';
 import { formatDate, monthOf } from '../lib/dates.js';
-import { emergencyStatus, fundTransactions, goalStatus, totalFunds } from '../lib/finance.js';
+import { emergencyStatus, fundTransactions, goalStatus } from '../lib/finance.js';
 import { Button, Card, Empty, Heading, Money, Notice, Page, Person, Progress, Row, Segmented, Stat } from '../components/ui.jsx';
 import { LowFundAlert } from '../components/shared.jsx';
-import { useDetails } from '../components/forms.jsx';
+import { KEPT_IN, useDetails } from '../components/forms.jsx';
 import { Owner, OwnerFilter, ownerMatches } from './Loans.jsx';
 
 function History({ fund }) {
@@ -26,7 +26,7 @@ function Contributions({ fund }) {
   return <dl className="grid gap-3 sm:grid-cols-2">{members.map((m) => <div key={m.user_id} className="rounded-xl bg-sunken p-3"><dt className="mb-1 font-medium"><Person id={m.user_id} /></dt><dd className="text-sm">Deposited {formatPeso(total(m.user_id, 'deposit'))}</dd><dd className="text-sm text-muted">Withdrew {formatPeso(total(m.user_id, 'withdrawal'))}</dd></div>)}</dl>;
 }
 function useManage(fund, status, back) {
-  const { data, open, act, notify } = useApp();
+  const { data, open, act, notify, fundName } = useApp();
   const navigate = useNavigate();
   const { mine } = useDetails();
   if (!fund || !mine(fund)) return null;
@@ -35,24 +35,46 @@ function useManage(fund, status, back) {
     <div className="flex flex-wrap gap-2">
       {!fund.archived && <Button variant="secondary" onClick={() => open('fund', { fund })}>Edit</Button>}
       {(used || fund.archived) ? <Button variant="secondary" onClick={() => act(supabase.from('savings_goals').update({ archived: !fund.archived }).eq('id', fund.id), fund.archived ? 'Restored' : 'Archived').catch((e) => notify(e.message))}>{fund.archived ? 'Restore' : 'Archive'}</Button>
-        : <Button variant="danger" onClick={() => open('detail', { title: fund.name, amount: status.balance, record: fund, remove: { job: () => supabase.from('savings_goals').delete().eq('id', fund.id), after: () => navigate(back) } })}>Delete</Button>}
+        : <Button variant="danger" onClick={() => open('detail', { title: fundName(fund), amount: status.balance, record: fund, remove: { job: () => supabase.from('savings_goals').delete().eq('id', fund.id), after: () => navigate(back) } })}>Delete</Button>}
     </div>
   );
 }
+
+const PLACE_ICONS = { 'E-wallet': Smartphone, 'Debit card': CreditCard, Bank: Landmark, Cash: Banknote, Others: Wallet };
+const cards = 'grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3';
 
 export function Savings() {
   const { data, today, userId, open } = useApp();
   const [owner, setOwner] = useState('all');
   const [state, setState] = useState('active');
-  const rows = data.savings_goals.filter((g) => g.fund_type === 'goal' && ownerMatches(g, owner, userId)).map((g) => ({ g, s: goalStatus(data, g, today) }))
-    .filter(({ g, s }) => (g.archived ? 'archived' : s.complete ? 'completed' : 'active') === state);
+  const [place, setPlace] = useState('');
+  const all = data.savings_goals.filter((g) => g.fund_type !== 'emergency' && ownerMatches(g, owner, userId)).map((g) => ({ g, s: goalStatus(data, g, today) }));
+  const total = (rows) => rows.reduce((t, { s }) => t + s.balance, 0);
+  const places = KEPT_IN.filter((p) => p !== 'Others' || all.some(({ g }) => g.kept_in === p)).map((p) => [p, total(all.filter(({ g }) => g.kept_in === p))]);
+  const shown = all.filter(({ g, s }) => (!place || g.kept_in === place) && (g.archived ? 'archived' : s.complete ? 'completed' : 'active') === state);
+  const accounts = shown.filter(({ g }) => g.fund_type === 'account');
+  const goals = shown.filter(({ g }) => g.fund_type === 'goal');
+  const Place = ({ name }) => { const Icon = PLACE_ICONS[name]; return <span className="flex items-center gap-1.5 text-sm text-muted"><Icon size={16} aria-hidden />{name}</span>; };
+  const tile = (key, label, amount, Icon, extra = '') => (
+    <button key={key} type="button" aria-pressed={place === key} onClick={() => setPlace(place === key ? '' : key)} className={`card min-w-0 p-4 text-left hover:bg-sunken ${extra} ${place === key ? 'outline-2 outline-brand' : ''}`}>
+      <span className="flex items-center gap-1.5 text-sm text-muted"><Icon size={16} className="shrink-0" aria-hidden />{label}</span><Money cents={amount} className="mt-1 block truncate text-lg font-semibold" />
+    </button>
+  );
   return (
-    <Page title="Savings" action={<Button onClick={() => open('fund', { type: 'goal' })}><Plus size={20} aria-hidden />New goal</Button>}>
-      <Card><dl className="grid grid-cols-2 gap-4 sm:grid-cols-3"><Stat label="Total savings"><Money cents={totalFunds(data, 'goal')} /></Stat><Stat label="Joint"><Money cents={totalFunds(data, 'goal', 'joint')} /></Stat><Stat label="Individual"><Money cents={totalFunds(data, 'goal', 'individual')} /></Stat></dl><p className="mt-3 text-sm text-muted">Your emergency fund is not included here.</p></Card>
+    <Page title="Savings" action={<div className="flex flex-wrap gap-2"><Button variant="secondary" onClick={() => open('fund', { type: 'goal' })}><Target size={18} aria-hidden />Add new goal</Button><Button onClick={() => open('fund', { type: 'account' })}><Plus size={20} aria-hidden />Add account</Button></div>}>
       <OwnerFilter value={owner} onChange={setOwner} />
+      <section aria-label="Where your savings are" className={`grid grid-cols-2 gap-4 ${places.length > 4 ? 'md:grid-cols-3 xl:grid-cols-6' : 'md:grid-cols-5'}`}>
+        {tile('', 'All savings', total(all), PiggyBank, places.length > 4 ? '' : 'max-md:col-span-2')}
+        {places.map(([p, amount]) => tile(p, p, amount, PLACE_ICONS[p]))}
+      </section>
+      <p className="text-sm text-muted">Choose a card above to see only that type. Your emergency fund is not included here.</p>
       <Segmented label="Status" value={state} onChange={setState} options={[['active', 'Active'], ['completed', 'Completed'], ['archived', 'Archived']]} />
-      {rows.length ? <ul className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">{rows.map(({ g, s }) => <li key={g.id}><Link to={`/savings/${g.id}`} className="card grid h-full grid-cols-1 gap-3 p-5 hover:bg-sunken"><span className="flex items-start justify-between gap-3"><span className="min-w-0 truncate text-lg font-semibold">{g.name}</span><Owner row={g} /></span><span className="flex flex-wrap items-baseline justify-between gap-2"><Money cents={s.balance} className="text-xl font-bold" />{s.target && <span className="text-sm text-muted">of {formatPeso(s.target)}</span>}</span>{s.target && <Progress label={g.name} percent={s.percent} />}{s.monthly && <span className="text-sm text-muted">Save {formatPeso(s.monthly)} a month to finish by {formatDate(g.target_date)}</span>}</Link></li>)}</ul>
-        : <Card><Empty title="No savings goals here">Create one for a trip, a home or anything you are both saving for.</Empty></Card>}
+      {state !== 'completed' && <section><Heading>Accounts</Heading>
+        {accounts.length ? <ul className={cards}>{accounts.map(({ g, s }) => <li key={g.id}><Link to={`/savings/${g.id}`} className="card grid h-full grid-cols-1 gap-3 p-5 hover:bg-sunken"><span className="flex items-start justify-between gap-3"><span className="min-w-0 truncate text-lg font-semibold">{g.name}</span><Owner row={g} /></span><Money cents={s.balance} className="text-xl font-bold" /><Place name={g.kept_in} /></Link></li>)}</ul>
+          : <Card><Empty title={state === 'archived' ? 'No archived accounts' : 'No savings accounts here yet'}>{state === 'active' && 'Add your e-wallet, debit card or bank savings to see all your funds in one place.'}</Empty></Card>}</section>}
+      <section><Heading>Goals</Heading>
+        {goals.length ? <ul className={cards}>{goals.map(({ g, s }) => <li key={g.id}><Link to={`/savings/${g.id}`} className="card grid h-full grid-cols-1 content-start gap-3 p-5 hover:bg-sunken"><span className="flex items-start justify-between gap-3"><span className="min-w-0 truncate text-lg font-semibold">{g.name}</span><Owner row={g} /></span><span className="flex flex-wrap items-baseline justify-between gap-2"><Money cents={s.balance} className="text-xl font-bold" />{s.target && <span className="text-sm text-muted">of {formatPeso(s.target)}</span>}</span>{s.target && <Progress label={g.name} percent={s.percent} />}<Place name={g.kept_in} />{s.monthly && <span className="text-sm text-muted">Save {formatPeso(s.monthly)} a month to finish by {formatDate(g.target_date)}</span>}</Link></li>)}</ul>
+          : <Card><Empty title={`No ${state} goals here`}>{state === 'active' && 'Add one for a trip, a home or anything you are saving for.'}</Empty></Card>}</section>
     </Page>
   );
 }
@@ -60,16 +82,16 @@ export function GoalPage() {
   const { id } = useParams();
   const { data, today, open } = useApp();
   const { mine } = useDetails();
-  const goal = data.savings_goals.find((g) => g.id === id && g.fund_type === 'goal');
+  const goal = data.savings_goals.find((g) => g.id === id && g.fund_type !== 'emergency');
   const s = goal && goalStatus(data, goal, today);
   const manage = useManage(goal, s, '/savings');
-  if (!goal) return <Page title="Savings"><Empty title="This goal was not found" action={<Link className="font-semibold text-brand" to="/savings">Back to savings</Link>} /></Page>;
+  if (!goal) return <Page title="Savings"><Empty title="This was not found" action={<Link className="font-semibold text-brand" to="/savings">Back to savings</Link>} /></Page>;
   const tx = (kind) => open('fundTx', { goalId: id, type: 'goal', kind });
   return (
     <Page title={goal.name} action={manage}>
       <Link to="/savings" className="flex min-h-11 w-fit items-center gap-2 font-medium text-brand"><ArrowLeft size={18} aria-hidden />All savings</Link>
-      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-      <Card className="grid grid-cols-1 gap-4"><div className="flex items-start justify-between"><div><p className="text-sm text-muted">Balance, kept in {goal.kept_in}</p><Money cents={s.balance} className="text-3xl font-bold" /></div><Owner row={goal} /></div>
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-2">
+      <Card className="grid grid-cols-1 gap-4"><div className="flex items-start justify-between"><div><p className="text-sm text-muted">Balance, {goal.fund_type === 'account' ? goal.kept_in : `kept in ${goal.kept_in}`}</p><Money cents={s.balance} className="text-3xl font-bold" /></div><Owner row={goal} /></div>
         {s.target && <><Progress label="Progress" percent={s.percent} /><p>{s.complete ? <span className="font-semibold text-good">You reached your target of {formatPeso(s.target)}.</span> : <>{s.percent}% of {formatPeso(s.target)}. {formatPeso(s.remaining)} to go.</>}</p></>}
         {s.monthly && <Notice tone="info">Save {formatPeso(s.monthly)} a month to finish by {formatDate(goal.target_date)}.</Notice>}{(goal.purpose || goal.notes) && <p className="text-muted">{[goal.purpose, goal.notes].filter(Boolean).join('. ')}</p>}
         {mine(goal) && !goal.archived && <div className="flex gap-3"><Button className="flex-1" onClick={() => tx('deposit')}>Deposit</Button><Button variant="secondary" className="flex-1" onClick={() => tx('withdrawal')}>Withdraw</Button></div>}</Card>
@@ -90,7 +112,7 @@ function FundView({ fund }) {
   return (
     <>
       <LowFundAlert status={s} />
-      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-2">
       <Card className="grid grid-cols-1 gap-4"><div className="flex items-start justify-between gap-3"><div><p className="text-sm text-muted">Balance, kept in {fund.kept_in}</p><Money cents={s.balance} className="text-3xl font-bold" /></div><span className={`rounded-lg px-2.5 py-1 text-sm font-semibold ${s.status === 'Fully funded' ? 'bg-two-soft text-two' : s.low ? 'bg-warn-soft text-warn' : 'bg-sunken'}`}>{s.status}</span></div>
         <Progress label="Emergency fund progress" percent={s.percent} />
         <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4"><Stat label="Months covered">{s.months ?? 'Not known yet'}</Stat><Stat label="Target" sub={fund.target_mode === 'months' ? `${fund.target_months} months of essentials` : 'Fixed amount'}><Money cents={s.target} /></Stat><Stat label="Still needed" sub={`${s.percent}% complete`}><Money cents={s.remaining} /></Stat><Stat label="Essential cost a month" sub={fund.essential_estimate ? 'Your estimate' : `Average of ${s.auto.months} month${s.auto.months === 1 ? '' : 's'} + loans`}><Money cents={s.monthlyCost} /></Stat></dl>
