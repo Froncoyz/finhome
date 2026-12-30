@@ -5,7 +5,7 @@ import { checkDouble } from '../lib/duplicates.js';
 import { useApp } from '../lib/store.jsx';
 import { centsToText, formatPeso, parsePesos, splitAmount } from '../lib/money.js';
 import { addMonthsToMonth, formatDate, formatMonth, monthOf } from '../lib/dates.js';
-import { FREQUENCIES, budgetStatus, emergencyStatus, fundBalance, generateSchedule, loanStatus, netOwed } from '../lib/finance.js';
+import { FREQUENCIES, budgetStatus, emergencyStatus, fundBalance, generateSchedule, incomeShare, loanStatus, netOwed } from '../lib/finance.js';
 import { Button, Field, Form, Money, MoneyInput, Notice, Person, Row, Segmented, Sheet } from './ui.jsx';
 
 export const REASONS = ['Medical', 'Job/Income Loss', 'Urgent Repair', 'Family Emergency', 'Others'];
@@ -153,20 +153,32 @@ function ExpenseForm({ expense, bill, index, fundId }) {
 }
 
 function IncomeForm({ income, item }) {
-  const { data, household, userId, today, act, close } = useApp();
-  const [v, set] = useFields({ amount: centsToText(income?.amount ?? item?.amount), date: income?.date ?? today, source: income?.source ?? item?.source ?? 'Salary', notes: income?.notes ?? item?.name ?? '' });
+  const { data, household, members, userId, today, act, close } = useApp();
+  const both = members.length === 2;
+  const one = members[0].user_id;
+  const joint0 = income?.ownership === 'joint' || item?.type === 'shared';
+  const share0 = income?.ownership === 'joint' ? incomeShare(income, one) : 0;
+  const percent0 = income?.ownership === 'joint' ? centsToText(Math.round((share0 * 10000) / income.amount)) : centsToText(item?.slot1_bp ?? household.default_slot1_bp);
+  const [v, set] = useFields({ ownership: joint0 ? 'joint' : 'individual', percent: percent0, amount: centsToText(income?.amount ?? item?.amount), date: income?.date ?? today, source: income?.source ?? item?.source ?? 'Salary', notes: income?.notes ?? item?.name ?? '' });
   const save = async (sure) => {
     const row = { amount: money(v.amount), date: v.date, source: v.source, notes: v.notes.trim() || null };
-    if (!income) checkDouble(data, 'incomes', { ...row, owner_id: userId }, sure);
+    if (v.ownership === 'joint') {
+      const bp = percentBp(v.percent);
+      const same = income && share0 && income.amount === row.amount && v.percent === percent0; // keep the exact centavos
+      Object.assign(row, { ownership: 'joint', owner_id: null, share_user_id: one, share_amount: same ? share0 : splitAmount(row.amount, [{ user_id: one, bp }, { user_id: members[1].user_id, bp: 10000 - bp }], one)[one] });
+    } else Object.assign(row, { ownership: 'individual', owner_id: userId, share_user_id: null, share_amount: null });
+    if (!income) checkDouble(data, 'incomes', row, sure);
     if (item) await act(supabase.rpc('confirm_recurring_income', { p_id: item.id, p_index: item.next_index, p_amount: row.amount, p_date: row.date }), 'Income received');
     else if (income) await act(supabase.from('incomes').update(row).eq('id', income.id), 'Income updated');
-    else await act(supabase.from('incomes').insert({ ...row, household_id: household.id, owner_id: userId }), 'Income added');
+    else await act(supabase.from('incomes').insert({ ...row, household_id: household.id }), 'Income added');
     close();
   };
   return (
-    <Sheet title={item ? 'Confirm income received' : income ? 'Edit income' : 'Add my income'}>
+    <Sheet title={item ? 'Confirm income received' : income ? 'Edit income' : 'Add income'}>
       <Form onSubmit={save}>
         <Field label="Amount"><MoneyInput big autoFocus value={v.amount} onChange={set('amount')} /></Field>
+        {!item && both && <Segmented label="Whose income" value={v.ownership} onChange={set('ownership')} options={[['individual', 'My income'], ['joint', 'Joint income']]} />}
+        {!item && v.ownership === 'joint' && <><Percent value={v.percent} onChange={set('percent')} /><p className="text-sm text-muted">Use this for money that belongs to both of you. Each share counts in that person's totals.</p></>}
         <DateField label="Date received" value={v.date} onChange={set('date')} />
         {!item && <><Field label="Source"><Select value={v.source} onChange={set('source')} items={SOURCES} /></Field><Notes value={v.notes} onChange={set('notes')} /></>}
       </Form>
@@ -206,7 +218,10 @@ function RecurringForm({ item, kind = item?.kind ?? 'bill' }) {
           <Field label="Category"><Select value={v.category_id} onChange={set('category_id')} items={cats.map((c) => [c.id, c.name])} /></Field>
           {both && <Segmented label="Bill type" value={v.type} onChange={set('type')} options={[['shared', 'Shared'], ['personal', 'Personal (mine)']]} />}
           {v.type === 'shared' && both && <Percent value={v.percent} onChange={set('percent')} />}
-        </> : <Field label="Source"><Select value={v.source} onChange={set('source')} items={SOURCES} /></Field>}
+        </> : <>
+          {both && <Segmented label="Whose income" value={v.type} onChange={set('type')} options={[['personal', 'My income'], ['shared', 'Joint income']]} />}
+          {v.type === 'shared' && both && <Percent value={v.percent} onChange={set('percent')} />}
+          <Field label="Source"><Select value={v.source} onChange={set('source')} items={SOURCES} /></Field></>}
       </Form>
     </Sheet>
   );
@@ -424,17 +439,21 @@ function SettleForm({ settlement }) {
 }
 
 function BudgetForm({ budget, month }) {
-  const { data, household, userId, today, act, close } = useApp();
-  const free = data.categories.filter((c) => c.id === budget?.category_id || (!c.archived && !data.budgets.some((b) => b.category_id === c.id)));
-  const [v, set] = useFields({ category_id: budget?.category_id ?? free[0]?.id, amount: centsToText(budget?.amount), aside: '' });
+  const { data, household, members, userId, today, act, close } = useApp();
+  const both = members.length === 2;
+  const [v, set] = useFields({ ownership: budget ? (budget.owner_id ? 'individual' : 'joint') : both ? 'joint' : 'individual', category_id: budget?.category_id ?? '', amount: centsToText(budget?.amount), aside: '' });
+  const owner_id = v.ownership === 'joint' ? null : userId;
+  // The same category can have one joint budget and one individual budget for each of you.
+  const free = data.categories.filter((c) => (budget ? c.id === budget.category_id : !c.archived && !data.budgets.some((b) => b.category_id === c.id && b.owner_id === owner_id)));
+  const category_id = free.some((c) => c.id === v.category_id) ? v.category_id : free[0]?.id;
   const [asking, setAsking] = useState(false);
-  if (!free.length) return <Sheet title="Add budget"><p>Every category already has a budget.</p></Sheet>;
   const save = async () => {
+    if (!category_id) throw new Error('Every category already has this type of budget.');
     const amount = money(v.amount);
     if (budget) await act(supabase.from('budgets').update({ amount }).eq('id', budget.id), 'Budget updated');
     else {
       const aside = money(v.aside, 'set-aside amount', { optional: true, zero: true });
-      const row = await act(supabase.from('budgets').insert({ household_id: household.id, category_id: v.category_id, amount }).select().single(), aside ? null : 'Budget added');
+      const row = await act(supabase.from('budgets').insert({ household_id: household.id, category_id, amount, owner_id }).select().single(), aside ? null : 'Budget added');
       close();
       if (aside) await act(supabase.from('budget_funds').insert({ household_id: household.id, budget_id: row.id, month: month ?? monthOf(today), amount: aside, date: today, user_id: userId }), `Budget added, ${formatPeso(aside)} set aside`);
     }
@@ -443,7 +462,9 @@ function BudgetForm({ budget, month }) {
   return (
     <Sheet title={budget ? 'Edit budget' : 'Add budget'}>
       <Form onSubmit={save}>
-        <Field label="Category"><Select disabled={Boolean(budget)} value={v.category_id} onChange={set('category_id')} items={free.map((c) => [c.id, c.name])} /></Field>
+        {both && !budget && <Segmented label="Whose budget" value={v.ownership} onChange={set('ownership')} options={[['joint', 'Joint budget'], ['individual', 'My budget']]} />}
+        <p className="text-sm text-muted">{v.ownership === 'joint' ? 'A joint budget counts your shared expenses in this category.' : 'Your own budget counts only your personal expenses in this category.'}</p>
+        <Field label="Category"><Select disabled={Boolean(budget)} value={category_id} onChange={set('category_id')} items={free.map((c) => [c.id, c.name])} /></Field>
         <Field label="Monthly budget"><MoneyInput big autoFocus value={v.amount} onChange={set('amount')} /></Field>
         {!budget && <Field label={`Already set aside for ${formatMonth(month ?? monthOf(today))} (optional)`} hint="Money you already separated for this budget. You can add more later."><MoneyInput value={v.aside} onChange={set('aside')} /></Field>}
       </Form>
@@ -481,7 +502,7 @@ function BudgetFundForm({ budget, fund, month: startMonth }) {
           <p className="rounded-xl bg-sunken px-4 py-3 text-sm">For the budget of <strong>{formatMonth(v.month)}</strong>. To use another month, close this and change the month on the Budgets page.</p>
           <DateField label="Date set aside" value={v.date} onChange={set('date')} />
         </>}
-        {people.length > 1 && <Field label="Set aside by"><Select value={v.user_id} onChange={set('user_id')} items={people} /></Field>}
+        {people.length > 1 && !b.owner_id && <Field label="Set aside by"><Select value={v.user_id} onChange={set('user_id')} items={people} /></Field>}
         <Notes value={v.notes} onChange={set('notes')} />
         <p className="text-sm text-muted">This only records that you separated the money. Add an expense when you spend it.</p>
       </Form>
@@ -489,14 +510,14 @@ function BudgetFundForm({ budget, fund, month: startMonth }) {
   );
 }
 function BudgetRecords({ budget, month }) {
-  const { data, open } = useApp();
+  const { data, open, userId } = useApp();
   const details = useDetails();
   const rows = data.budget_funds.filter((f) => f.budget_id === budget.id && f.month === month).sort((x, y) => y.date.localeCompare(x.date) || y.created_at.localeCompare(x.created_at));
   return (
     <Sheet title={`${data.categories.find((c) => c.id === budget.category_id)?.name}: set aside`}>
       <p className="mb-2 text-muted">{formatMonth(month)}</p>
       {rows.length ? <ul>{rows.map((f) => <Row key={f.id} onClick={() => details.SetAside(f)} title={f.notes || 'Money set aside'} sub={<><Person id={f.user_id} /><span>{formatDate(f.date)}</span></>} right={<Money cents={f.amount} />} />)}</ul> : <p className="text-muted">Nothing set aside yet.</p>}
-      <Button className="mt-4 w-full" onClick={() => open('budgetFund', { budget, month })}>Set aside money</Button>
+      {(!budget.owner_id || budget.owner_id === userId) && <Button className="mt-4 w-full" onClick={() => open('budgetFund', { budget, month })}>Set aside money</Button>}
     </Sheet>
   );
 }
@@ -555,7 +576,7 @@ function Detail({ title, amount, lines = [], record, edit, remove, receipt, note
 }
 
 export function useDetails() {
-  const { data, open, userId, person, fundName } = useApp();
+  const { data, members, open, userId, person, fundName } = useApp();
   const mine = (o) => (o.ownership ?? o.type) !== 'individual' && (o.ownership ?? o.type) !== 'personal' ? true : o.owner_id === userId;
   return {
     mine,
@@ -570,8 +591,8 @@ export function useDetails() {
         edit: ok && ['expense', { expense: e }], remove: ok && { job: () => supabase.rpc('delete_expense', { p_id: e.id }), after: () => removeReceipt(e.receipt_path), warning: fund ? 'Delete this expense? The money goes back to the emergency fund.' : undefined } });
     },
     Income(i) {
-      const ok = i.owner_id === userId;
-      open('detail', { title: 'Income', amount: i.amount, record: i, lines: [['Received by', <Person id={i.owner_id} />], ['Date', formatDate(i.date)], ['Source', i.source], ['Notes', i.notes]],
+      const ok = mine(i);
+      open('detail', { title: 'Income', amount: i.amount, record: i, lines: [['Belongs to', <Person id={i.owner_id} none="Joint" />], ...(i.ownership === 'joint' ? members.map((m) => [`${m.name}'s share`, <Money cents={incomeShare(i, m.user_id)} />]) : []), ['Date', formatDate(i.date)], ['Source', i.source], ['Notes', i.notes]],
         edit: ok && ['income', { income: i }], remove: ok && { job: () => supabase.from('incomes').delete().eq('id', i.id) } });
     },
     Payment(p) {
@@ -594,8 +615,9 @@ export function useDetails() {
     },
     SetAside(f) {
       const budget = data.budgets.find((b) => b.id === f.budget_id);
+      const ok = !budget?.owner_id || budget.owner_id === userId;
       open('detail', { title: 'Money set aside', amount: f.amount, record: f, lines: [['Budget', data.categories.find((c) => c.id === budget?.category_id)?.name], ['For', formatMonth(f.month)], ['Date', formatDate(f.date)], ['Set aside by', <Person id={f.user_id} />], ['Notes', f.notes]],
-        edit: ['budgetFund', { fund: f }], remove: { job: () => supabase.from('budget_funds').delete().eq('id', f.id) } });
+        edit: ok && ['budgetFund', { fund: f }], remove: ok && { job: () => supabase.from('budget_funds').delete().eq('id', f.id) } });
     },
     Any(row) {
       if (row.kind === 'Income') this.Income(row.record);

@@ -17,7 +17,7 @@ export const viewId = (view, app) => (view === 'me' ? app.userId : view === 'par
 export function ActivityRow({ row }) {
   const details = useDetails();
   return <Row title={row.label} onClick={() => details.Any(row)} right={<Money cents={row.amount} sign={row.sign} className={row.sign === 1 ? 'text-good' : ''} />}
-    sub={<><Person id={row.person} /><span>{formatDate(row.date)}</span>{row.group !== row.label && <span>{row.group}</span>}</>} />;
+    sub={<><Person id={row.person} none={row.kind === 'Income' ? 'Joint' : 'Joint fund'} /><span>{formatDate(row.date)}</span>{row.group !== row.label && <span>{row.group}</span>}</>} />;
 }
 export function DueRow({ item }) {
   const { data, open, today, notify, act } = useApp();

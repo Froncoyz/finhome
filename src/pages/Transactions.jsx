@@ -5,11 +5,12 @@ import { supabase } from '../lib/supabase.js';
 import { useApp } from '../lib/store.jsx';
 import { centsToText, formatPeso } from '../lib/money.js';
 import { formatDate, monthOf, occurrence } from '../lib/dates.js';
-import { FREQUENCIES, dueItems } from '../lib/finance.js';
+import { FREQUENCIES, dueItems, incomeShare } from '../lib/finance.js';
 import { allRecords, downloadCsv } from '../lib/records.js';
-import { Button, Card, Empty, Field, Heading, Money, MonthPicker, Page, Person, Row, Segmented, Stat } from '../components/ui.jsx';
+import { Button, Card, Empty, Field, Heading, Money, MonthPicker, Page, Person, Row, Segmented, Tile } from '../components/ui.jsx';
 import { ActivityRow, DueRow } from '../components/shared.jsx';
 import { useDetails } from '../components/forms.jsx';
+import { OwnerFilter, ownerMatches } from './Loans.jsx';
 
 export function Expenses() {
   const [params, setParams] = useSearchParams();
@@ -57,10 +58,10 @@ function RecurringList({ kind }) {
   const { data, open } = useApp();
   const { mine } = useDetails();
   const items = data.recurring_items.filter((i) => i.kind === kind);
-  const show = (i) => open('detail', { title: i.name, amount: i.amount, record: i, lines: [['Repeats', FREQUENCIES[i.frequency]], ['Next', formatDate(occurrence(i.anchor_date, i.frequency, i.next_index))], ['Type', i.type === 'shared' ? 'Shared' : <Person id={i.owner_id} />], ['Category', data.categories.find((c) => c.id === i.category_id)?.name ?? i.source]],
+  const show = (i) => open('detail', { title: i.name, amount: i.amount, record: i, lines: [['Repeats', FREQUENCIES[i.frequency]], ['Next', formatDate(occurrence(i.anchor_date, i.frequency, i.next_index))], ['Type', i.type === 'shared' ? (kind === 'income' ? 'Joint' : 'Shared') : <Person id={i.owner_id} />], ['Category', data.categories.find((c) => c.id === i.category_id)?.name ?? i.source]],
     edit: mine(i) && ['recurring', { item: i }], remove: mine(i) && { job: () => supabase.from('recurring_items').delete().eq('id', i.id), warning: 'Stop this recurring item? Records you already saved will stay.' } });
   if (!items.length) return <Empty title={kind === 'bill' ? 'No recurring bills yet' : 'No recurring income yet'} action={<Button onClick={() => open('recurring', { kind })}>{kind === 'bill' ? 'Add bill' : 'Add recurring income'}</Button>}>{kind === 'bill' ? 'Add rent, electricity or internet and get reminded before they are due.' : 'Add a salary that comes on a schedule, then confirm it when it arrives.'}</Empty>;
-  return <ul>{items.map((i) => <Row key={i.id} title={i.name} onClick={() => show(i)} right={<Money cents={i.amount} />} sub={<>{i.type === 'shared' ? <span>Shared</span> : <Person id={i.owner_id} />}<span>{FREQUENCIES[i.frequency]}</span><span>Next {formatDate(occurrence(i.anchor_date, i.frequency, i.next_index))}</span></>} />)}</ul>;
+  return <ul>{items.map((i) => <Row key={i.id} title={i.name} onClick={() => show(i)} right={<Money cents={i.amount} />} sub={<>{i.type === 'shared' ? <span>{kind === 'income' ? 'Joint' : 'Shared'}</span> : <Person id={i.owner_id} />}<span>{FREQUENCIES[i.frequency]}</span><span>Next {formatDate(occurrence(i.anchor_date, i.frequency, i.next_index))}</span></>} />)}</ul>;
 }
 function Bills() {
   const { data, today } = useApp();
@@ -71,15 +72,22 @@ function Bills() {
 export function Income() {
   const { data, members, userId, today, open } = useApp();
   const [month, setMonth] = useState(monthOf(today));
-  const rows = allRecords(data).filter((r) => r.kind === 'Income' && monthOf(r.date) === month);
-  const total = (id) => rows.filter((r) => !id || r.person === id).reduce((t, r) => t + r.amount, 0);
-  const waiting = data.recurring_items.filter((i) => i.kind === 'income' && i.active && i.owner_id === userId && occurrence(i.anchor_date, i.frequency, i.next_index) <= today);
+  const [owner, setOwner] = useState('all');
+  const all = allRecords(data).filter((r) => r.kind === 'Income' && monthOf(r.date) === month);
+  const rows = all.filter((r) => ownerMatches(r.record, owner, userId));
+  const total = (pick) => all.reduce((t, r) => t + pick(r.record), 0);
+  const both = members.length === 2;
+  const waiting = data.recurring_items.filter((i) => i.kind === 'income' && i.active && (!i.owner_id || i.owner_id === userId) && occurrence(i.anchor_date, i.frequency, i.next_index) <= today);
   return (
-    <Page title="Income" action={<Button onClick={() => open('income')}><Plus size={20} aria-hidden />Add my income</Button>}>
+    <Page title="Income" action={<Button onClick={() => open('income')}><Plus size={20} aria-hidden />Add income</Button>}>
       <div className="w-fit"><MonthPicker month={month} onChange={setMonth} /></div>
       {waiting.length > 0 && <Card><Heading>Did you receive this?</Heading><ul>{waiting.map((i) => <li key={i.id} className="flex flex-wrap items-center gap-3 border-t border-line py-3 first:border-0"><div className="flex-1"><p className="font-medium">{i.name}</p><p className="text-sm text-muted">Expected {formatDate(occurrence(i.anchor_date, i.frequency, i.next_index))}</p></div><Money cents={i.amount} className="font-semibold" /><Button variant="secondary" onClick={() => open('income', { item: i })}>Confirm</Button></li>)}</ul></Card>}
-      <Card><dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">{members.length === 2 && <Stat label="Combined"><Money cents={total()} /></Stat>}{members.map((m) => <Stat key={m.user_id} label={<Person id={m.user_id} />}><Money cents={total(m.user_id)} /></Stat>)}</dl></Card>
-      <Card><Heading>Received</Heading>{rows.length ? <ul>{rows.map((r) => <ActivityRow key={r.id} row={r} />)}</ul> : <Empty title="No income this month">Each of you adds your own income.</Empty>}</Card>
+      <dl className={`grid grid-cols-2 gap-4 ${both ? 'xl:grid-cols-4' : ''}`}>
+        {both && <><Tile label="Combined"><Money cents={total((i) => i.amount)} /></Tile><Tile label="Joint income"><Money cents={total((i) => (i.ownership === 'joint' ? i.amount : 0))} /></Tile></>}
+        {members.map((m) => <Tile key={m.user_id} label={<Person id={m.user_id} />} sub={both ? 'Own income + joint share' : undefined}><Money cents={total((i) => incomeShare(i, m.user_id))} /></Tile>)}
+      </dl>
+      {both && <OwnerFilter value={owner} onChange={setOwner} />}
+      <Card><Heading>Received</Heading>{rows.length ? <ul>{rows.map((r) => <ActivityRow key={r.id} row={r} />)}</ul> : <Empty title="No income here this month">Add your own income, or joint income that belongs to both of you.</Empty>}</Card>
       <Card><Heading action={<Button variant="quiet" className="!px-2" onClick={() => open('recurring', { kind: 'income' })}>Add</Button>}>Recurring income</Heading><RecurringList kind="income" /></Card>
     </Page>
   );

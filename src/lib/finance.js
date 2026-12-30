@@ -11,6 +11,12 @@ const sharesOf = (data, loanId) => data.loan_shares.filter((s) => s.loan_id === 
 export const loanPaymentShare = (data, payment, userId) =>
   splitAmount(payment.amount, sharesOf(data, payment.loan_id), payment.paid_by)[userId] ?? 0;
 
+// Joint income stores one member's share. The other member gets the rest.
+export function incomeShare(income, userId) {
+  if (income.ownership !== 'joint') return income.owner_id === userId ? income.amount : 0;
+  return income.share_user_id === userId ? income.share_amount : income.amount - income.share_amount;
+}
+
 // ---------- Monthly totals ----------
 function fundMovement(data, tx, userId) {
   if (!userId) return tx.amount;
@@ -23,7 +29,7 @@ function fundMovement(data, tx, userId) {
 
 export function monthTotals(data, month, userId = null) {
   const inMonth = (r) => monthOf(r.date) === month;
-  const income = sum(data.incomes.filter((i) => inMonth(i) && (!userId || i.owner_id === userId)));
+  const income = sum(data.incomes.filter(inMonth), (i) => (userId ? incomeShare(i, userId) : i.amount));
   const expenses = sum(data.expenses.filter(inMonth), (e) => (userId ? expenseShare(data, e, userId) : e.amount));
   const loanPayments = sum(data.loan_payments.filter(inMonth), (p) => (userId ? loanPaymentShare(data, p, userId) : p.amount));
   const moves = data.savings_transactions.filter(inMonth);
@@ -195,8 +201,10 @@ export function dueItems(data, today, horizonDays = 14) {
 }
 
 // ---------- Budgets ----------
+// A joint budget counts shared expenses. An individual budget counts that person's personal expenses.
 export function budgetStatus(data, budget, month) {
-  const spent = sum(data.expenses.filter((e) => e.category_id === budget.category_id && monthOf(e.date) === month));
+  const spent = sum(data.expenses.filter((e) => e.category_id === budget.category_id && monthOf(e.date) === month
+    && (budget.owner_id ? e.type === 'personal' && e.owner_id === budget.owner_id : e.type === 'shared')));
   const percent = Math.floor((spent * 100) / budget.amount);
   const setAside = sum(data.budget_funds.filter((f) => f.budget_id === budget.id && f.month === month));
   const toSetAside = Math.max(0, budget.amount - setAside);

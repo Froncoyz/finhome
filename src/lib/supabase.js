@@ -11,6 +11,8 @@ export const supabase = configured ? createClient(url, key) : null;
 export function friendly(error) {
   const text = error?.message ?? String(error);
   if (/fetch|network/i.test(text)) return 'No connection. Check your internet and try again.';
+  if (/(share_amount|share_user_id|ownership.*incomes|owner_id.*budgets)/.test(text) && /not exist|could not find/i.test(text)) return 'The database needs an update. Run supabase/update-3.sql in the Supabase SQL Editor, then try again.';
+  if (/one_joint_budget|one_individual_budget/.test(text)) return 'There is already a budget for this category.';
   if (/(sort_order|budget_funds|audit_logs|reorder_categories)/.test(text) && /not exist|could not find/i.test(text)) return 'The database needs an update. Run supabase/update-1.sql in the Supabase SQL Editor, then try again.';
   if (/invalid login/i.test(text)) return 'Wrong email or password. Use the password you made for FinHome, or choose Forgot password.';
   if (/security purposes|rate limit/i.test(text)) return 'An email was just sent. Wait a minute, then try again.';

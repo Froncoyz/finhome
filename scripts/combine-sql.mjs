@@ -36,3 +36,15 @@ end $$;
 ${read(files.filter((f) => f.startsWith('005')))}
 commit;
 `);
+writeFileSync('supabase/update-3.sql', `-- For a FinHome database that already has update-1 and update-2. Run this ONCE (SQL Editor > paste all > Run).
+-- Your records stay as they are. If anything fails, nothing is saved.
+begin;
+
+do $$ begin
+  if to_regprocedure('private.lock_audit()') is null then raise exception 'Run update-2.sql first, then run this file.'; end if;
+  if to_regprocedure('private.can_use_budget(uuid)') is not null then raise exception 'This update is already installed. You can skip this step.'; end if;
+end $$;
+
+${read(files.filter((f) => f.startsWith('006')))}
+commit;
+`);

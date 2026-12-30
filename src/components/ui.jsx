@@ -67,10 +67,10 @@ export function MonthPicker({ month, onChange }) {
 export function Progress({ percent, tone = 'bg-brand', label }) {
   return <div role="progressbar" aria-label={label} aria-valuenow={Math.min(100, percent)} aria-valuemin={0} aria-valuemax={100} className="h-2.5 overflow-hidden rounded-full bg-sunken"><div className={cx('h-full rounded-full', tone)} style={{ width: `${Math.min(100, percent)}%` }} /></div>;
 }
-export function Person({ id, short }) {
+export function Person({ id, short, none = 'Joint fund' }) {
   const { person, userId } = useApp();
   const p = person(id);
-  if (!p) return <span className="text-muted">Joint fund</span>;
+  if (!p) return <span className="text-muted">{none}</span>;
   return (
     <span className="inline-flex items-center gap-1.5">
       <span aria-hidden className={cx('grid size-5 shrink-0 place-items-center rounded-full text-[0.7rem] font-bold', p.slot === 1 ? 'bg-one-soft text-one' : 'bg-two-soft text-two')}>{p.name[0].toUpperCase()}</span>

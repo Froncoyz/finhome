@@ -49,9 +49,12 @@ describe('loans, budgets and essentials', () => {
     expect(essentialMonthlyCost(data, '2026-12-27')).toEqual({ months: 2, expenses: P(200), loans: 0 });
   });
   it('budget levels and monthly saving', () => {
-    const data = { ...emptyData(), expenses: [{ category_id: 'c', date: '2026-12-01', amount: 80 }] };
+    const data = { ...emptyData(), expenses: [{ category_id: 'c', date: '2026-12-01', amount: 80, type: 'shared' }, { category_id: 'c', date: '2026-12-01', amount: 30, type: 'personal', owner_id: A }] };
     expect(budgetStatus(data, { category_id: 'c', amount: 100 }, '2026-12').level).toBe('warning');
     expect(budgetStatus(data, { category_id: 'c', amount: 80 }, '2026-12').level).toBe('over');
+    // Each expense counts in one budget only
+    expect(budgetStatus(data, { category_id: 'c', amount: 100, owner_id: A }, '2026-12').spent).toBe(30);
+    expect(budgetStatus(data, { category_id: 'c', amount: 100, owner_id: B }, '2026-12').spent).toBe(0);
     expect(monthlyNeeded(1000, '2027-03-31', '2026-12-27')).toBe(334);
   });
 });

@@ -15,14 +15,15 @@ function useNotifications() {
       text: `${formatPeso(i.amount)}, ${formatDate(i.due_date)}`, to: i.type === 'loan' ? `/loans/${i.id}` : '/expenses?tab=bills' });
   }
   for (const r of data.recurring_items) {
-    if (r.kind !== 'income' || !r.active || r.owner_id !== userId) continue;
+    if (r.kind !== 'income' || !r.active || (r.owner_id && r.owner_id !== userId)) continue;
     const date = occurrence(r.anchor_date, r.frequency, r.next_index);
     if (date <= today) list.push({ key: `income:${r.id}:${date}`, Icon: HandCoins, tone: 'text-good', title: `Did you receive ${r.name}?`, text: `Expected ${formatDate(date)}. Confirm it in Income.`, to: '/income' });
   }
   const month = monthOf(today);
   for (const b of data.budgets) {
+    if (b.owner_id && b.owner_id !== userId) continue;
     const s = budgetStatus(data, b, month);
-    if (s.level !== 'ok') list.push({ key: `budget:${b.id}:${month}:${s.level}`, Icon: Target, tone: s.level === 'over' ? 'text-bad' : 'text-warn', title: `${data.categories.find((c) => c.id === b.category_id)?.name} budget: ${s.percent}% used`, text: `${formatPeso(s.spent)} of ${formatPeso(b.amount)}`, to: '/budgets' });
+    if (s.level !== 'ok') list.push({ key: `budget:${b.id}:${month}:${s.level}`, Icon: Target, tone: s.level === 'over' ? 'text-bad' : 'text-warn', title: `${data.categories.find((c) => c.id === b.category_id)?.name} ${b.owner_id ? 'individual' : 'joint'} budget: ${s.percent}% used`, text: `${formatPeso(s.spent)} of ${formatPeso(b.amount)}`, to: '/budgets' });
   }
   for (const g of data.savings_goals) {
     if (g.fund_type !== 'emergency' || g.archived || (g.owner_id && g.owner_id !== userId)) continue;

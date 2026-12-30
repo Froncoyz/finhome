@@ -1,10 +1,10 @@
 // Turns every kind of record into one list, for recent activity and reports.
-import { expenseShare, loanPaymentShare } from './finance.js';
+import { expenseShare, incomeShare, loanPaymentShare } from './finance.js';
 
 export function allRecords(data, userId = null) {
   const cat = (id) => data.categories.find((c) => c.id === id)?.name ?? '';
   const rows = [
-    ...data.incomes.filter((i) => !userId || i.owner_id === userId).map((r) => ({ r, kind: 'Income', group: r.source, label: r.notes || r.source, person: r.owner_id, amount: r.amount, sign: 1 })),
+    ...data.incomes.map((r) => ({ r, kind: 'Income', group: r.source, label: r.notes || r.source, person: r.owner_id, amount: userId ? incomeShare(r, userId) : r.amount, sign: 1 })),
     ...data.expenses.map((r) => ({ r, kind: 'Expense', group: cat(r.category_id), label: r.description || cat(r.category_id), person: r.paid_by, amount: userId ? expenseShare(data, r, userId) : r.amount, sign: -1 })),
     ...data.loan_payments.map((r) => ({ r, kind: 'Loan payment', group: 'Loan', label: data.loans.find((l) => l.id === r.loan_id)?.lender, person: r.paid_by, amount: userId ? loanPaymentShare(data, r, userId) : r.amount, sign: -1 })),
     ...data.savings_transactions.filter((r) => !r.expense_id && (!userId || r.user_id === userId)).map((r) => {
