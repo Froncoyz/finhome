@@ -6,7 +6,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 export default defineConfig({
   plugins: [react(), tailwindcss(), VitePWA({
     registerType: 'autoUpdate',
-    includeAssets: ['icon.svg', 'apple-touch-icon.png'],
+    includeAssets: ['icon.svg', 'favicon.svg', 'apple-touch-icon.png'],
     manifest: {
       name: 'FinHome', short_name: 'FinHome', description: 'Household finances for two', lang: 'en-PH',
       display: 'standalone', start_url: '/', background_color: '#f0efe0', theme_color: '#304b8e',
